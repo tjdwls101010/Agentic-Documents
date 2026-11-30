@@ -4,6 +4,7 @@ import hashlib
 import io
 import os
 import re
+import secrets
 import tempfile
 import time
 import warnings
@@ -66,20 +67,17 @@ def _prefix(path: str) -> str:
     return hashlib.sha256(f"{os.path.abspath(path)}\0{status.st_mtime_ns}".encode("utf-8", "surrogateescape")).hexdigest()[:12]
 
 
-def _already_made(target: Path) -> bool:
-    """Was this page of this file already drawn? A symlink in its place is removed so it is not written through."""
-    if target.is_symlink():
-        target.unlink()
-        return False
-    return target.exists() and target.stat().st_size > 0
+def _unique() -> str:
+    # Each call writes its own file: two sessions drawing the same page at once must not share a name. A render takes 0.1-0.7s, so nothing is reused.
+    return secrets.token_hex(3)
 
 
 @contextlib.contextmanager
 def _replacing(target: Path):
-    """Write to a temporary file and swap it in at the end. An interruption leaves no truncated image, and a link in its place is not written through."""
-    partial = target.with_name(target.name + ".part")
-    if os.path.lexists(partial):
-        partial.unlink()
+    """Write to a hidden temporary file of this call's own in the same folder and swap it in at the end. An interruption leaves no truncated image, and a link in its place is not written through."""
+    handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.stem}.", suffix=".part")
+    os.close(handle)
+    partial = Path(name)
     try:
         yield partial
         os.replace(partial, target)
@@ -103,9 +101,9 @@ def _check_pages(pages, count: int) -> None:
 
 def _page_name(prefix: str, page: int, crop) -> str:
     if crop is None:
-        return f"{prefix}_p{page:04}.png"
+        return f"{prefix}_p{page:04}_{_unique()}.png"
     mark = hashlib.sha256(repr(crop).encode()).hexdigest()[:8]
-    return f"{prefix}_p{page:04}_c{mark}.png"
+    return f"{prefix}_p{page:04}_c{mark}_{_unique()}.png"
 
 
 def _shape_rendered(raw_path, target, crop) -> None:
@@ -133,11 +131,8 @@ def _render_pdf(path: str, pages, folder_of, prefix: str, crop) -> dict:
         images = []
         for page in pages:
             target = folder / _page_name(prefix, page, crop)
-            if _already_made(target):
-                width, height = _size_of(target)
-            else:
-                with _replacing(target) as partial:
-                    width, height = pdf.render_page(path, page, partial, _LONG_SIDE, crop)
+            with _replacing(target) as partial:
+                width, height = pdf.render_page(path, page, partial, _LONG_SIDE, crop)
             images.append({"page": page, "path": str(target.resolve()), "width": width, "height": height, "source_name": None})
     except pdf.DocumentError as error:
         raise Unreadable(error.reason, f"cannot open the PDF: {error.reason}") from error
@@ -161,14 +156,13 @@ def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) ->
         images = []
         for page in pages:
             target = folder / _page_name(prefix, page, crop)
-            if not _already_made(target):
-                scale = _RHWP_SCALE
-                if crop:
-                    scale = min(_RHWP_SCALE_LIMIT, _RHWP_SCALE / max(crop[2] - crop[0], crop[3] - crop[1]))
-                with tempfile.TemporaryDirectory(prefix="clerk-page-") as folder_raw, _replacing(target) as partial:
-                    raw = os.path.join(folder_raw, "raw.png")
-                    rhwp.render_page(path, binary, page, raw, scale)
-                    _shape_rendered(raw, partial, crop)
+            scale = _RHWP_SCALE
+            if crop:
+                scale = min(_RHWP_SCALE_LIMIT, _RHWP_SCALE / max(crop[2] - crop[0], crop[3] - crop[1]))
+            with tempfile.TemporaryDirectory(prefix="clerk-page-") as folder_raw, _replacing(target) as partial:
+                raw = os.path.join(folder_raw, "raw.png")
+                rhwp.render_page(path, binary, page, raw, scale)
+                _shape_rendered(raw, partial, crop)
             width, height = _size_of(target)
             images.append({"page": page, "path": str(target.resolve()), "width": width, "height": height, "source_name": None})
     except rhwp.ToolError as error:
@@ -184,7 +178,7 @@ def _safe_stem(name: str) -> str:
     return encoded[:_NAME_BYTES_LIMIT].decode("utf-8", "ignore") or "image"
 
 
-def _write_member(path: str, member: str, page, folder: Path, prefix: str, used: set) -> dict:
+def _write_member(path: str, member: str, page, folder: Path, prefix: str) -> dict:
     """Write one image entry. If it cannot be written, give a skipped entry with the reason."""
     from PIL import Image
 
@@ -200,14 +194,7 @@ def _write_member(path: str, member: str, page, folder: Path, prefix: str, used:
                 image.load()
                 size = image.size
                 suffix = _KEPT_FORMATS.get(image_format, ".png")
-                stem = f"{prefix}_{_safe_stem(member)}"
-                candidate = stem + suffix
-                counter = 1
-                while candidate in used:
-                    counter += 1
-                    candidate = f"{stem}_{counter}{suffix}"
-                used.add(candidate)
-                target = folder / candidate
+                target = folder / f"{prefix}_{_safe_stem(member)}_{_unique()}{suffix}"
                 with _replacing(target) as partial:
                     if image_format in _KEPT_FORMATS:
                         partial.write_bytes(data)
@@ -227,9 +214,8 @@ def _collect(path: str, members, folder_of, prefix: str) -> tuple:
     if not members:
         return images, skipped
     folder = folder_of()
-    used = set()
     for member, page in members:
-        outcome = _write_member(path, member, page, folder, prefix, used)
+        outcome = _write_member(path, member, page, folder, prefix)
         if "image" in outcome:
             images.append(outcome["image"])
         else:
