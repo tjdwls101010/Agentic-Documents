@@ -234,6 +234,34 @@ def test_an_alias_outside_the_globs_does_not_hide_one_inside(tmp_path):
     assert [t.path for t in found.targets] == [str(tmp_path / "real" / "keep_me.pdf")]
 
 
+def test_a_folder_reached_through_a_symlink_is_also_walked_under_its_own_name(tmp_path):
+    touch(tmp_path / "root" / "z_real" / "a.pdf")
+    (tmp_path / "root" / "a_link").symlink_to(tmp_path / "root" / "z_real", target_is_directory=True)
+    found = scan.discover([str(tmp_path / "root")], ["z_real/*"])
+    assert [t.relative for t in found.targets] == ["z_real/a.pdf"]
+    assert rels(scan.discover([str(tmp_path / "root")])) == ["a_link/a.pdf"]
+
+
+def test_a_plain_text_alias_does_not_hide_a_document_alias(tmp_path):
+    touch(tmp_path / "z_real.pdf")
+    (tmp_path / "a_note.txt").symlink_to(tmp_path / "z_real.pdf")
+    found = scan.discover([str(tmp_path)])
+    assert rels(found) == ["z_real.pdf"] and found.not_read == {}
+
+
+def test_a_dangling_link_is_reported_once_and_only_in_scope(tmp_path):
+    (tmp_path / "root" / "sub").mkdir(parents=True)
+    (tmp_path / "root" / "sub" / "lost.pdf").symlink_to(tmp_path / "nowhere.pdf")
+    found = scan.discover([str(tmp_path / "root"), str(tmp_path / "root" / "sub")])
+    assert found.broken == [str(tmp_path / "root" / "sub" / "lost.pdf")]
+    assert scan.discover([str(tmp_path / "root")], ["*.docx"]).broken == []
+
+
+def test_a_folder_named_like_a_lock_file_is_still_walked(tmp_path):
+    touch(tmp_path / "~$budget.xlsx" / "a.pdf")
+    assert rels(scan.discover([str(tmp_path)])) == ["~$budget.xlsx/a.pdf"]
+
+
 def test_office_lock_files_are_skipped_in_folders_but_opened_when_named(tmp_path):
     for name in ["~$a.xlsx", "~$b.docx", "~$c.pptm", "~$d.XLSM", "~$e.docm", "~$f.pptx"]:
         touch(tmp_path / name, b"owner")

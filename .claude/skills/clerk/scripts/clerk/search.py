@@ -273,6 +273,7 @@ def coverage_records(paths, globs, query: Query):
 
 def run(paths, globs, query: Query, *, limit: int = 20, offset: int = 0, max_chars: int = RESULTS_CHAR_LIMIT) -> dict:
     validate(query)
+    globs = list(globs or ())  # read twice: for discovery and for the summary
     started = time.monotonic()
     discovery, coverage, found_by_path = _scan_all(paths, globs, query)
     documents = _build_documents(discovery.targets, found_by_path, query)

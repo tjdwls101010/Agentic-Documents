@@ -341,8 +341,10 @@ def test_nfd_path_and_glob(cli, tmp_path):
 def test_repeated_globs_widen_the_scope_and_the_summary_states_them(cli, tmp_path):
     for month in ["2601", "2602", "2603"]:
         hwpx(tmp_path / f"{month}_보도" / "a.hwpx", "찾는말 " + LONG)
+    pdf(tmp_path / "2601_보도" / "a.pdf", "x " + LONG)
     data = cli("search", "찾는말", tmp_path, "--glob", "2601*", "--glob", "2602*", "--glob", "!*.pdf").json
     assert data["summary"]["files_scanned"] == 2 and data["summary"]["documents_hit"] == 2
+    assert cli("search", "찾는말", tmp_path, "--glob", "2601*").json["summary"]["files_scanned"] == 2
     assert list(data["summary"])[0] == "globs"
     assert data["summary"]["globs"] == {"include": ["2601*", "2602*"], "exclude": ["*.pdf"]}
     assert cli("search", "찾는말", tmp_path).json["summary"]["globs"] == {"include": [], "exclude": []}
@@ -353,6 +355,12 @@ def test_root_order_does_not_change_what_a_glob_selects(cli, tmp_path):
     for roots in ([".", "sub"], ["sub", "."]):
         data = cli("search", "찾는말", *roots, "--glob", "two*", cwd=tmp_path).json
         assert data["summary"]["files_scanned"] == 1 and data["results"][0]["files"][0]["path"] == "sub/two_pages.hwpx", roots
+
+
+def test_by_folder_does_not_depend_on_root_order(cli, tmp_path):
+    hwpx(tmp_path / "root" / "sub" / "a.hwpx", "찾는말 " + LONG)
+    seen = [cli("search", "찾는말", *roots, cwd=tmp_path).json["summary"]["by_folder"] for roots in (["root", "root/sub"], ["root/sub", "root"])]
+    assert seen[0] == seen[1]
 
 
 def test_lock_files_in_a_folder_are_not_reported(cli, tmp_path):
@@ -543,8 +551,9 @@ def test_text_follows_the_same_scope_rules(cli, tmp_path):
     result = cli("text", ".", "--glob", "2601/*", "--glob", "2602/*", cwd=tmp_path)
     assert sorted(r[2] for r in parse_text(result.out)) == ["둘째", "첫째"]
     assert '"unreadable": {"count": 0' in result.err
-    reordered = cli("text", "2602", ".", "--glob", "b*", cwd=tmp_path)
-    assert [r[2] for r in parse_text(reordered.out)] == ["둘째"]
+    for roots in (["2602", "."], [".", "2602"]):
+        reordered = cli("text", *roots, "--glob", "b*", cwd=tmp_path)
+        assert [r[2] for r in parse_text(reordered.out)] == ["둘째"], roots
 
 
 def test_text_into_a_closed_pipe_ends_quietly(tmp_path, home):

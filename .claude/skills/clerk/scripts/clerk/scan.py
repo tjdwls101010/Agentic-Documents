@@ -108,70 +108,109 @@ def _is_office_lock(name: str) -> bool:
     return name.startswith("~$") and _extension(name) in OFFICE_LOCK_EXTENSIONS
 
 
-def _is_target(path: str, extension: str) -> bool:
-    if extension in extract_unit.DOCUMENT_EXTENSIONS:
-        return True
-    if extension in NOT_TARGET_EXTENSIONS:
-        return False
+def _looks_like_document(path: str) -> bool:
     with open(path, "rb") as stream:
         return extract_unit.looks_like_document(stream.read(1024))
 
 
 class _Walker:
-    """Collects every in-scope alias of each real file. Each root keeps its own folder set, so one root's walk cannot hide a folder from another."""
+    """Collects every in-scope alias of each real file, then picks one path per file.
+
+    A folder is walked under every path it is reached by (other roots, symlinks), so no path can hide another path's aliases; only a folder already on the current path is refused, which stops cycles.
+    """
+
+    # Seongjin: a folder reached by N paths is walked N times, and symlinks that fan out at several levels multiply that. Real document folders rarely link folders; cache the per-file work, not the walk, if a tree with many folder links turns slow.
 
     def __init__(self, globs: Globs):
         self.globs = globs
         self.aliases = {}  # (st_dev, st_ino) -> [Target]
-        self.broken = []
+        self.dangling = {}  # lstat identity -> [path], for entries that cannot be stat-ed
+        self.failed_folders = []
+        self._listings = {}
 
     def file(self, path, root, relative, status):
         if not stat.S_ISREG(status.st_mode) or not _in_scope(relative, self.globs):
             return
         self.aliases.setdefault((status.st_dev, status.st_ino), []).append(Target(path, root, relative))
 
-    def folder(self, path, root, relative, status, seen):
+    def _names(self, path, identity):
+        if identity not in self._listings:
+            try:
+                self._listings[identity] = sorted(os.listdir(path))
+            except OSError:
+                self._listings[identity] = None
+        return self._listings[identity]
+
+    def folder(self, path, root, relative, status, ancestry=frozenset()):
         identity = (status.st_dev, status.st_ino)
-        if identity in seen:
+        if identity in ancestry:
             return
-        seen.add(identity)
-        try:
-            names = sorted(os.listdir(path))
-        except OSError:
-            self.broken.append(path)
+        names = self._names(path, identity)
+        if names is None:
+            self.failed_folders.append(path)
             return
+        ancestry = ancestry | {identity}
         for name in names:
-            if name.startswith(".") or _is_office_lock(name):
+            if name.startswith("."):
                 continue
             child = name if path == os.curdir else os.path.join(path, name)
             child_relative = os.path.join(relative, name) if relative else name
             try:
                 child_status = os.stat(child)  # follows symlinks; broken links fail here
             except OSError:
-                self.broken.append(child)
+                if not _is_office_lock(name) and _in_scope(child_relative, self.globs):
+                    self._dangling(child)
                 continue
             if stat.S_ISDIR(child_status.st_mode):
-                self.folder(child, root, child_relative, child_status, seen)
-            else:
+                self.folder(child, root, child_relative, child_status, ancestry)
+            elif not _is_office_lock(name):
                 self.file(child, root, child_relative, child_status)
 
+    def _dangling(self, path):
+        try:
+            link = os.lstat(path)
+            key = (link.st_dev, link.st_ino)
+        except OSError:
+            key = path
+        self.dangling.setdefault(key, []).append(path)
+
     def discovery(self) -> Discovery:
-        found = Discovery(broken=list(dict.fromkeys(self.broken)))
-        # The smallest path among a file's in-scope aliases is reported, so the order of the arguments does not change the result.
-        for target in sorted(min(aliases, key=lambda alias: alias.path) for aliases in self.aliases.values()):
-            extension = _extension(os.path.basename(target.path))
+        found = Discovery(broken=list(dict.fromkeys(self.failed_folders)))
+        found.broken.extend(sorted(min(paths) for paths in self.dangling.values()))
+        picked = []
+        for aliases in self.aliases.values():
+            ordered = sorted(aliases)  # by path, then root and relative, so ties do not depend on argument order
             try:
-                is_target = _is_target(target.path, extension)
+                picked.append(self._pick(ordered))
             except OSError:
-                found.broken.append(target.path)
-                continue
+                found.broken.append(ordered[0].path)
+        for is_target, target in sorted(picked, key=lambda item: item[1]):
             if is_target:
                 found.targets.append(target)
             else:
-                key = extension or NO_EXTENSION
+                key = _extension(os.path.basename(target.path)) or NO_EXTENSION
                 found.not_read[key] += 1
                 found.not_read_paths.append((target.path, key))
         return found
+
+    @staticmethod
+    def _pick(aliases) -> tuple:
+        """(is_target, alias). A file is a target if any alias names it as one; it is reported under the smallest such alias.
+
+        The extension decides first; an unknown extension is decided by content, read once per file.
+        """
+        sniffed = None
+        for alias in aliases:
+            extension = _extension(os.path.basename(alias.path))
+            if extension in extract_unit.DOCUMENT_EXTENSIONS:
+                return True, alias
+            if extension in NOT_TARGET_EXTENSIONS:
+                continue
+            if sniffed is None:
+                sniffed = _looks_like_document(alias.path)
+            if sniffed:
+                return True, alias
+        return False, aliases[0]
 
 
 def discover(paths, globs=()) -> Discovery:
@@ -189,7 +228,7 @@ def discover(paths, globs=()) -> Discovery:
             raise MissingPath(root) from error
     for root, status in zip(roots, statuses):
         if stat.S_ISDIR(status.st_mode):
-            walker.folder(root, root, "", status, set())
+            walker.folder(root, root, "", status)
         else:
             walker.file(root, root, os.path.basename(root), status)
     return walker.discovery()
