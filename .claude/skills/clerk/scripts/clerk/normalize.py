@@ -42,12 +42,16 @@ def patterns(query: str, *, line_wrapped: bool) -> Patterns:
     return Patterns(re.compile(exact), re.compile(loose))
 
 
-def typeset_exact(query: str) -> re.Pattern:
-    """The exact match on laid-out page text, where a line break may fall inside a word: letters may be split by a line break but not by a space, and words are separated by any run of whitespace."""
+def typeset_exact(query: str, *, strict: bool = True) -> re.Pattern:
+    """The exact match on laid-out page text (rhwp), where a line break may fall inside a word: letters may be split by a line break but not by a space.
+
+    rhwp keeps a source space before a line break, so strict requires a space between words; a bare line break between them marks words that had no space in the source. Not strict accepts any whitespace there.
+    """
     words = fold(query).split()
     if not words:
         raise ValueError("the query is empty")
-    return re.compile(r"\s+".join("\n?".join(re.escape(letter) for letter in word) for word in words))
+    between = r"[^\S\n]+\s*" if strict else r"\s+"
+    return re.compile(between.join("\n?".join(re.escape(letter) for letter in word) for word in words))
 
 
 def document_stem(name: str) -> str:

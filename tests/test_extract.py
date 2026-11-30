@@ -489,3 +489,20 @@ def test_xlsx_zero_padded_formats_keep_their_digits(tmp_path):
     assert found["1:Sheet!A4"] == "7"
     assert found["1:Sheet!A5"] == "12345"
     assert found["1:Sheet!A6"] == "0008 [value 7.6]"
+
+
+
+def test_xlsx_zero_padded_formats_round_like_excel_and_follow_their_sections(tmp_path):
+    # Expected values are Excel's display for these formats.
+    import openpyxl
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    cases = [("A1", 0.5, "00", "01"), ("A2", 2.675, "00.00", "02.68"), ("A3", 1e30, "00.00", "1000000000000000000000000000000.00"), ("A4", -0.004, "00.00", "-00.00"), ("A5", -7, "0000;(0000)", "(0007)"), ("A6", 0, '0000;-0000;"zero"', "zero"), ("A7", 7, "0000;@", "0007"), ("A8", -7, "0000;-0000", "-0007")]
+    for address, value, number_format, _ in cases:
+        sheet[address] = value
+        sheet[address].number_format = number_format
+    workbook.save(tmp_path / "codes.xlsx")
+    found = cells(extract.extract(tmp_path / "codes.xlsx"))
+    for address, _, _, shown in cases:
+        assert found[f"1:Sheet!{address}"].split(" [value")[0] == shown, address

@@ -35,6 +35,8 @@ _KORDOC_CODES_TO_REASON = {
     "ENCRYPTED": "encrypted",
     "DRM_PROTECTED": "encrypted",
     "EMPTY_INPUT": "not_a_document",
+    "CORRUPTED": "corrupt",
+    "NO_SECTIONS": "corrupt",
     "UNSUPPORTED_FORMAT": "unsupported",
     "DECOMPRESSION_BOMB": "too_large",
     "ZIP_BOMB": "too_large",
@@ -131,15 +133,16 @@ def _has_sentence_table(markdown: str) -> bool:
     return False
 
 
-def _heuristic_warnings(markdown_by_page: dict, images_by_page: dict, multi_column_pages=()) -> list:
+def _heuristic_warnings(markdown_by_page: dict, images_by_page: dict, multi_column_pages=(), covered_pages=()) -> list:
+    """covered_pages: pdf pages whose images cover at least _IMAGE_COVER_MIN of the page (measured unrounded by the pdf unit)."""
     empty_pages = sorted(page for page, text in markdown_by_page.items() if _values_may_be_pictures(text, images_by_page.get(page)))
     layout_pages = sorted({*multi_column_pages, *(page for page, text in markdown_by_page.items() if _has_sentence_table(text))})
     warnings = []
     if empty_pages:
         warnings.append(_warning("empty_cells_with_images", empty_pages, "the page has images and a table with empty cells. The values may be images; look with `image`"))
-    covered_pages = sorted(page for page, entry in images_by_page.items() if page in markdown_by_page and page not in empty_pages and (entry.get("image_area") or 0) >= _IMAGE_COVER_MIN)
-    if covered_pages:
-        warnings.append(_warning("images_not_in_text", covered_pages, "images cover at least 10% of these pages, and tables, charts or text inside them are not in the text. Look with `image`"))
+    covered = sorted(page for page in covered_pages if page in markdown_by_page and page not in empty_pages)
+    if covered:
+        warnings.append(_warning("images_not_in_text", covered, "images cover at least 10% of these pages; tables, charts or text inside them may be missing from the text. Look with `image`"))
     if layout_pages:
         warnings.append(_warning("layout_suspect", layout_pages, "columns or a two-page spread may have been taken for a table, or the reading order is mixed. Look with `--no-tables` or `image`"))
     return warnings
@@ -163,9 +166,12 @@ def _kordoc_warnings(raw: list, pages_read=()) -> list:
     return list(merged.values())
 
 
-def _missing_pages(requested, returned) -> list:
-    """Pages asked for that the reader did not return at all. A page returned with empty text is not missing."""
-    missing = sorted(set(requested) - set(returned))
+def _missing_pages(requested, returned, blank=lambda pages: set()) -> list:
+    """Pages asked for that the reader did not return at all. A page returned with empty text is not missing, and neither is one the file itself shows blank (blank(pages) names those; kordoc leaves them out of an explicit request)."""
+    missing = set(requested) - set(returned)
+    if missing:
+        missing -= blank(missing)
+    missing = sorted(missing)
     if not missing:
         return []
     return [_warning("pages_missing", missing, "the reader returned nothing for these pages, so their text is absent. Look with `image` or read them again with `--pages`")]
@@ -188,7 +194,7 @@ def _page_count_warning(path: str, count: int) -> list:
         return []
     try:
         twin_count = pdf.page_count(twins[0])
-    except pdf.DocumentError:
+    except (pdf.DocumentError, OSError):  # a dangling link, a folder, a file gone since the listing: no comparison
         return []
     if twin_count == count:
         return []
@@ -200,6 +206,27 @@ def _check_pages(pages, count: int) -> None:
     beyond = [page for page in pages if page > count]
     if beyond:
         raise UsageProblem(f"--pages is out of range: {beyond[0]}. This document's page count is {count}")
+
+
+def _blank_pdf_pages(path: str):
+    def blank(pages) -> set:
+        try:
+            return set(pdf.read_pages(path).image_only) & set(pages)
+        except pdf.DocumentError:
+            return set()
+
+    return blank
+
+
+def _blank_slides(path: str):
+    def blank(pages) -> set:
+        try:
+            texts = ooxml.pptx_slides(path).texts
+        except ooxml.DocumentError:
+            return set()
+        return {page for page in pages if page <= len(texts) and not texts[page - 1].strip()}
+
+    return blank
 
 
 def _kordoc_parse(path: str, options: dict, *, timeout: float = kordoc.DEFAULT_TIMEOUT) -> kordoc.Parsed:
@@ -257,6 +284,8 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     try:
         parsed = _kordoc_parse(path, options, timeout=timeout)
     except kordoc.ParseFailure as failure:
+        if failure.code == "MISSING_DEPENDENCY":
+            raise ToolUnavailable(f"kordoc is missing a part it needs: {failure.message}. {_DOCTOR_HINT}") from failure
         if ocr and failure.code not in _KORDOC_CODES_TO_REASON:
             raise ToolUnavailable(f"{_OCR_HINT}: {failure.code}: {failure.message}") from failure
         if failure.code != "IMAGE_BASED_PDF":
@@ -275,10 +304,12 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     except pdf.DocumentError as error:
         raise _unreadable(error.reason) from error
     images = {page: {"images": layout.images, "image_area": layout.image_area} for page, layout in layouts.items() if layout.images}
+    covered = {page for page, layout in layouts.items() if layout.image_cover >= _IMAGE_COVER_MIN}
     multi_column = [page for page, layout in layouts.items() if layout.multi_column]
-    warnings = _heuristic_warnings(raw_markdown, images, multi_column)
-    warnings += _kordoc_warnings(parsed.warnings, raw_markdown)
-    warnings += _missing_pages(pages or range(1, count + 1), raw_markdown)
+    warnings = _heuristic_warnings(raw_markdown, images, multi_column, covered)
+    requested = list(pages) if pages else list(range(1, count + 1))
+    warnings += _kordoc_warnings(parsed.warnings, requested)
+    warnings += _missing_pages(requested, raw_markdown, _blank_pdf_pages(path))
     return _Assembled("pdf", count, "physical", text, spans, images, warnings, {})
 
 
@@ -317,7 +348,7 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
             found = rhwp.markdown_pages(path, binary, pages)
         except rhwp.ToolError as error:
             raise ToolUnavailable(f"rhwp failed: {error}. {_DOCTOR_HINT}") from error
-        raw = {page: found.pages.get(page, "") for page in pages}
+        raw = {page: found.pages[page] for page in pages if page in found.pages}
         text, spans = _join_pages({page: clean_markdown(value) for page, value in raw.items()})
         images = _image_counts(raw)
         warnings = [_warning("table_may_span_pages", list(pages), "a table spanning pages may appear whole on each page")]
@@ -368,8 +399,9 @@ def _read_pptx(path: str, pages) -> _Assembled:
     raw = dict(parsed.pages)
     text, spans = _join_pages({page: clean_markdown(value) for page, value in raw.items()})
     images = _image_counts(raw)
-    warnings = _heuristic_warnings(raw, images) + _kordoc_warnings(parsed.warnings, raw)
-    warnings += _missing_pages(pages or range(1, count + 1), raw)
+    requested = list(pages) if pages else list(range(1, count + 1))
+    warnings = _heuristic_warnings(raw, images) + _kordoc_warnings(parsed.warnings, requested)
+    warnings += _missing_pages(requested, raw, _blank_slides(path))
     return _Assembled("pptx", count, "slide", text, spans, images, warnings, {})
 
 

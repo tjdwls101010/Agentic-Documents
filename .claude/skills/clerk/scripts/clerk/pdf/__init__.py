@@ -25,8 +25,9 @@ class Pages(NamedTuple):
 
 class PageLayout(NamedTuple):
     images: int
-    image_area: float  # image area as a fraction of the page area
+    image_area: float  # image area as a fraction of the page area, rounded for display
     multi_column: bool
+    image_cover: float = 0.0  # the same fraction unrounded, for thresholds
 
 
 def _open(path):
@@ -111,24 +112,55 @@ def _is_multi_column(segments, width: float, height: float) -> bool:
     return left >= _SIDE_SEGMENTS_MIN and right >= _SIDE_SEGMENTS_MIN
 
 
+_UNION_LIMIT = 64
+
+
+def _union_area(boxes) -> float:
+    """Area covered by axis-aligned boxes, counting overlaps once (a picture drawn twice at one spot is one picture)."""
+    if len(boxes) > _UNION_LIMIT:  # rare; the sum overcounts overlaps but stays bounded by the caller
+        return sum((right - left) * (top - bottom) for left, bottom, right, top in boxes)
+    xs = sorted({x for left, _, right, _ in boxes for x in (left, right)})
+    area = 0.0
+    for x0, x1 in zip(xs, xs[1:]):
+        spans = sorted((bottom, top) for left, bottom, right, top in boxes if left <= x0 and right >= x1)
+        covered, reach = 0.0, None
+        for bottom, top in spans:
+            if reach is None or bottom > reach:
+                covered += top - bottom
+                reach = top
+            elif top > reach:
+                covered += top - reach
+                reach = top
+        area += (x1 - x0) * covered
+    return area
+
+
 def _layout_of(page) -> PageLayout:
     from pypdfium2 import raw
 
     width, height = page.get_size()
+    try:
+        page_left, page_bottom, page_right, page_top = page.get_mediabox()
+    except Exception:  # no usable box: assume the page starts at the origin
+        page_left, page_bottom, page_right, page_top = 0.0, 0.0, width, height
     objects = list(page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=5))
-    area = 0.0
+    boxes = []
     for item in objects:
         try:
             left, bottom, right, top = item.get_bounds()
         except Exception:  # objects without a box are left out of the area
             continue
-        area += max(0.0, min(right, width) - max(left, 0.0)) * max(0.0, min(top, height) - max(bottom, 0.0))
+        clipped = (max(left, page_left), max(bottom, page_bottom), min(right, page_right), min(top, page_top))
+        if clipped[2] > clipped[0] and clipped[3] > clipped[1]:
+            boxes.append(clipped)
+    page_area = (page_right - page_left) * (page_top - page_bottom)
+    cover = min(1.0, _union_area(boxes) / page_area) if page_area > 0 else 0.0
     textpage = page.get_textpage()
     try:
         segments = [textpage.get_rect(index) for index in range(textpage.count_rects())]
     finally:
         textpage.close()
-    return PageLayout(len(objects), round(min(1.0, area / (width * height)), 2) if width and height else 0.0, _is_multi_column(segments, width, height))
+    return PageLayout(len(objects), round(cover, 2), _is_multi_column(segments, width, height), cover)
 
 
 def page_layouts(path, pages) -> dict:

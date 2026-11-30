@@ -283,15 +283,16 @@ def write_pdf_stream(path: Path, stream: bytes) -> Path:
     return path
 
 
-def write_pdf_with_image(path: Path, text: str = "text beside the image", image_size=(200, 200)) -> Path:
-    """A one-page PDF with both text and an image object."""
+def write_pdf_with_image(path: Path, text: str = "text beside the image", image_size=(200, 200), draws: int = 1, shift: int = 0) -> Path:
+    """A one-page PDF with both text and an image object. draws repeats the image at the same spot; shift moves the page box and everything on it."""
     width, height = image_size
-    content = b"q %d 0 0 %d 50 400 cm /Im1 Do Q BT /F1 12 Tf 50 700 Td (%s) Tj ET" % (width, height, text.encode("ascii"))
+    image = b"q %d 0 0 %d %d %d cm /Im1 Do Q " % (width, height, 50 + shift, 400 + shift)
+    content = image * draws + b"BT /F1 12 Tf %d %d Td (%s) Tj ET" % (50 + shift, 700 + shift, text.encode("ascii"))
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 6 0 R >> >> >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [%d %d %d %d] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 6 0 R >> >> >>" % (shift, shift, 612 + shift, 792 + shift),
         b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
         b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 4 >>\nstream\n\x00\xff\xff\x00\nendstream",
     ]

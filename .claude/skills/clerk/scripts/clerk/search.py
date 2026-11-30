@@ -113,13 +113,19 @@ def _matching_pages(path: str, query: Query, binary: str, exact: bool) -> list:
 
     A file with exact matches is paged by the exact match only, so a page holding just a spacing variant is not listed; a file with variants only is paged by the variant.
     """
+    texts = [normalize.fold(text) for text in rhwp.page_texts(path, binary)]
     if query.regex:
-        pattern = _patterns(query.text, True, True)[0]
+        patterns = [_patterns(query.text, True, True)[0]]
     elif exact:
-        pattern = normalize.typeset_exact(query.text)
+        # A bare line break between words is ambiguous; use it only when no page has the words with a real space.
+        patterns = [normalize.typeset_exact(query.text), normalize.typeset_exact(query.text, strict=False)]
     else:
-        pattern = _patterns(query.text, False, True)[1]
-    return [number for number, text in enumerate(rhwp.page_texts(path, binary), 1) if _has_match(pattern, normalize.fold(text))]
+        patterns = [_patterns(query.text, False, True)[1]]
+    for pattern in patterns:
+        found = [number for number, text in enumerate(texts, 1) if _has_match(pattern, text)]
+        if found:
+            return found
+    return []
 
 
 def _page_job(item: tuple, query: Query, binary: str):
