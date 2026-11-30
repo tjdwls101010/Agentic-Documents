@@ -166,8 +166,11 @@ def _layout_of(page) -> PageLayout:
     return PageLayout(len(objects), round(cover, 2), _is_multi_column(segments, width, height), cover)
 
 
-def blank_pages(path, pages) -> set:
-    """Of the given page numbers (from 1), those with neither text nor image objects: truly empty pages, unlike scanned ones."""
+def blank_pages(path, pages, *, images_count: bool = True) -> set:
+    """Of the given page numbers (from 1), those with no text layer and, when images_count, no image objects either.
+
+    With images_count false a scanned page counts too: nothing it shows is in its text layer.
+    """
     import pypdfium2
     from pypdfium2 import raw
 
@@ -182,7 +185,7 @@ def blank_pages(path, pages) -> set:
             except pypdfium2.PdfiumError:
                 continue
             try:
-                if not any(True for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=5)):
+                if not images_count or not any(True for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=5)):
                     blank.add(number)
             finally:
                 page.close()

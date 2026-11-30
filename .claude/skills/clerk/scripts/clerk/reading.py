@@ -232,10 +232,12 @@ def _check_pages(pages, count: int) -> None:
         raise UsageProblem(f"--pages is out of range: {beyond[0]}. This document's page count is {count}")
 
 
-def _blank_pdf_pages(path: str):
+def _blank_pdf_pages(path: str, ocr: bool):
+    """Pages whose absence loses nothing: no text layer, and, when OCR was asked for, no picture to recognise either. A dropped picture page is still flagged by images_not_in_text or NEEDS_OCR."""
+
     def blank(pages) -> set:
         try:
-            return pdf.blank_pages(path, sorted(pages))
+            return pdf.blank_pages(path, sorted(pages), images_count=ocr)
         except pdf.DocumentError:
             return set()
 
@@ -335,7 +337,7 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     warnings = _heuristic_warnings(raw_markdown, images, multi_column, covered)
     requested = list(pages) if pages else list(range(1, count + 1))
     warnings += _kordoc_warnings(parsed.warnings, requested)
-    warnings += _missing_pages(requested, raw_markdown, _blank_pdf_pages(path))
+    warnings += _missing_pages(requested, raw_markdown, _blank_pdf_pages(path, ocr))
     return _Assembled("pdf", count, "physical", text, spans, images, warnings, {})
 
 

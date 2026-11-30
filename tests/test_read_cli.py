@@ -774,3 +774,11 @@ def test_values_only_drops_rows_and_columns_left_empty(cli, tmp_path):
     workbook.save(tmp_path / "식.xlsx")
     body = split(cli("read", tmp_path / "식.xlsx", "--values-only"))[1]
     assert "| row | A |" in body and "| 9 |" not in body and " D " not in body
+
+
+def test_a_page_without_a_text_layer_left_out_of_a_plain_read_is_not_missing(cli, tmp_path, node_path, fake_kordoc):
+    # Real case: kordoc drops a last page that is one full-page picture; no text is lost, and images_not_in_text flags the picture.
+    scanned = b.write_pdf_with_image(tmp_path / "스캔.pdf", text="", image_size=(500, 600))
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[])}
+    head = split(cli("read", scanned, "--pages", "1", path_prefix=node_path, env=env))[0]
+    assert all(w["code"] != "pages_missing" for w in head["warnings"])
