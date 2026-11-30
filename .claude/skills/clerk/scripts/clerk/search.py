@@ -14,7 +14,7 @@ CELL_LIMIT = 10
 FOLDER_LIMIT = 20
 _PAGE_TIMEOUT_MARGIN = 5.0
 _SPACES = re.compile(r"\s+")
-_DOCTOR_NOTE = "some hwp or hwpx files have no pages (pages is null). Install rhwp or check its state with `doctor --fix`"
+_DOCTOR_NOTE = "pages could not be fixed for some hwp or hwpx files (pages is null). Install rhwp or check its state with `doctor --fix`"
 
 
 class UsageError(Exception):

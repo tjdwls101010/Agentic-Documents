@@ -103,7 +103,7 @@ The format is decided by content (an HWP named `.hwpx` is still read). Known non
 Output (one JSON document):
 summary: query, files_scanned, documents_hit, exact_documents, spacing_only_documents, filename_only_documents, seconds, by_folder (documents per folder directly under the root), returned, next_offset, notes.
 results[]: in rank order. document (name of the group of same-named files in one folder), filename_match (the name matched; listed even with 0 in the text), files, other_files (paths of files in the group that did not match), snippets.
-files[]: path, kind, exact, spacing_variants, location, page_basis.
+files[]: path, kind, exact, spacing_variants, pages or cells (see below), page_basis.
   exact: number of exact matches, where a space in the query matches any run of spaces.
   spacing_variants: matches outside the exact ones, found by also allowing spaces between letters. False hits, where the letters run across two separate words, land here too.
   pages: each file's own pages. They say nothing about correspondence between files. [] means in the text but the page could not be fixed; null means the page is unknown.
@@ -143,7 +143,7 @@ unit is a page number, a slide number, `2:Sheet1!B3`, or empty. It is empty for 
 Backslash, tab, line feed and carriage return in text and path are written as `\\\\`, `\\t`, `\\n`, `\\r`.
 text is folded with NFKC (`①` becomes `1`, enclosed characters such as `㈜` are spelled out with parentheses, full-width becomes half-width), with compatibility jamo (bullets such as `ㅇ`) kept as they are.
 Only text is seen. Text inside images is not in the output.
-Files appear in the order they finish. The coverage report comes at the end as one JSON line on stderr (`{"coverage": …}`): unreadable (path and reason), no_text (fewer than 50 non-space characters), image_only_pages (pdf pages with fewer than 20 non-space characters), embedded_images (image count outside pdf), not_read (count by extension of files not opened).
+Files appear in the order they finish. The coverage report comes at the end as one JSON line on stderr (`{"coverage": …}`), the same shape as `search`'s coverage: unreadable (path and reason), no_text (fewer than 50 non-space characters) and image_only_pages (pdf pages with fewer than 20 non-space characters) each give count, up to 5 items and the rest in more; embedded_images gives files and images counts outside pdf; not_read counts files not opened by extension. For every item use `search --coverage-only`.
 
 Example: text folder | rg 'penalty.*cartel'
 A command with a pipe or `$(...)` is outside the skill's pre-approval and may ask for permission. Work that --glob and `search --and` can do does not ask.
@@ -259,7 +259,7 @@ def _build_parser():
     image = commands.add_parser("image", help="make page images or extract embedded images", description=_IMAGE_HELP, formatter_class=_formatter)
     image.add_argument("file", metavar="FILE", help="target file")
     image.add_argument("--pages", metavar="R", type=_page_range, help="pages or slides (3, 1-5, 1,3,5-7). Pages start at 1. The caller decides the range")
-    image.add_argument("--crop", metavar="L,T,R,B", type=_crop, help="pdf, hwp and hwpx only. Draw only this region of the page, enlarged to a long side of up to 1568px (hwp and hwpx go up to 8 times the page's default size, so small regions come out smaller). Give left,top,right,bottom as fractions 0-1 of the page, each side at least 1%% (origin top left, e.g. 0,0.1,1,0.4)")
+    image.add_argument("--crop", metavar="L,T,R,B", type=_crop, help="pdf, hwp and hwpx only. Draw only this region of the page, enlarged to a long side of up to 1568px (hwp and hwpx go up to 8 times the page's default size, so small regions come out smaller). Give left,top,right,bottom as fractions 0-1 of the page, width and height each at least 1%% (origin top left, e.g. 0,0.1,1,0.4)")
     image.add_argument("--out-dir", metavar="D", help="folder to write images to. Created if missing")
 
     text = commands.add_parser("text", help="stream the extracted text", description=_TEXT_HELP, formatter_class=_formatter)
