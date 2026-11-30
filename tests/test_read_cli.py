@@ -283,6 +283,32 @@ def test_pptx_slides_get_headers_and_picture_counts(cli, tmp_path, node_path, fa
     assert head["image_pages"] == [{"page": 1, "images": 1, "image_area": None}]
 
 
+def test_pages_the_reader_did_not_return_are_reported(cli, tmp_path, node_path, fake_kordoc):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, "b " + LONG, "c " + LONG)
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "one"), (3, "")])}
+    head = split(cli("read", path, "--pages", "1-3", path_prefix=node_path, env=env))[0]
+    missing = [w for w in head["warnings"] if w["code"] == "pages_missing"]
+    assert len(missing) == 1 and missing[0]["pages"] == [2] and "image" in missing[0]["message"]
+    whole = split(cli("read", path, path_prefix=node_path, env=env))[0]
+    assert [w["pages"] for w in whole["warnings"] if w["code"] == "pages_missing"] == [[2]]
+    complete = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "one"), (2, "two"), (3, "")])}
+    assert all(w["code"] != "pages_missing" for w in split(cli("read", path, path_prefix=node_path, env=complete))[0]["warnings"])
+
+
+def test_missing_pages_are_counted_before_the_text_is_cut(cli, tmp_path, node_path, fake_kordoc):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, "b " + LONG)
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "x" * 100)])}
+    head = split(cli("read", path, "--pages", "1-2", "--max-chars", "10", path_prefix=node_path, env=env))[0]
+    assert [w["pages"] for w in head["warnings"] if w["code"] == "pages_missing"] == [[2]]
+
+
+def test_hwp_pages_rhwp_did_not_return_are_reported(cli, tmp_path, fake_rhwp):
+    path = hwp(tmp_path / "a.hwp", "본문 " + LONG)
+    env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1", "쪽2", "쪽3"]), "FAKE_RHWP_SKIP_MARKDOWN": "2"}
+    head = split(cli("read", path, "--pages", "1-3", path_prefix=fake_rhwp, env=env))[0]
+    assert [w["pages"] for w in head["warnings"] if w["code"] == "pages_missing"] == [[2]]
+
+
 # ---------- hwp, hwpx ----------
 def test_hwp_whole_uses_kordoc_and_counts_from_rhwp(cli, tmp_path, node_path, fake_kordoc, fake_rhwp):
     path = hwp(tmp_path / "a.hwp", "본문 " + LONG)

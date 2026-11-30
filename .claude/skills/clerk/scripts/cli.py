@@ -185,6 +185,7 @@ warnings: [{code, pages, message}]. They are heuristics; no warning does not mea
   table_may_span_pages: a table spanning pages may appear whole on each page.
   stale_formula_cache: formula cell values may be out of date.
   page_count_unavailable: rhwp is unavailable, so pages are unknown.
+  pages_missing: pages asked for (all pages when --pages is absent; pdf, pptx, and hwp or hwpx with --pages) that the reader did not return, so their text is absent. A page returned with empty text is not listed.
   Other kordoc codes (SKIPPED_IMAGE, NEEDS_OCR, OCR_LOW_CONF, etc.) are passed through as they are.
 
 Reading on: if the document exceeds --max-chars, next_offset is given. Passing it to --offset with the same arguments continues, and the chunks joined equal the whole text. This holds even when one page exceeds the limit.

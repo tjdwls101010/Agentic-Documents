@@ -154,6 +154,14 @@ def _kordoc_warnings(raw: list, pages_read=()) -> list:
     return list(merged.values())
 
 
+def _missing_pages(requested, returned) -> list:
+    """Pages asked for that the reader did not return at all. A page returned with empty text is not missing."""
+    missing = sorted(set(requested) - set(returned))
+    if not missing:
+        return []
+    return [_warning("pages_missing", missing, "the reader returned nothing for these pages, so their text is absent. Look with `image` or read them again with `--pages`")]
+
+
 def _same_name_pdf(path: str) -> str | None:
     folder, name = os.path.split(path)
     stem = normalize.document_stem(name)
@@ -245,6 +253,7 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     multi_column = [page for page, layout in layouts.items() if layout.multi_column]
     warnings = _heuristic_warnings(raw_markdown, images, multi_column)
     warnings += _kordoc_warnings(parsed.warnings, raw_markdown)
+    warnings += _missing_pages(pages or range(1, count + 1), raw_markdown)
     return _Assembled("pdf", count, "physical", text, spans, images, warnings, {})
 
 
@@ -280,6 +289,7 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
         images = _image_counts(raw)
         warnings = [_warning("table_may_span_pages", list(pages), "a table spanning pages may appear whole on each page")]
         warnings += _heuristic_warnings(raw, images)
+        warnings += _missing_pages(pages, found.pages)
         return _Assembled(kind, count, "estimated", text, spans, images, warnings, {})
     try:
         parsed = _kordoc_parse(path, {})
@@ -324,6 +334,7 @@ def _read_pptx(path: str, pages) -> _Assembled:
     text, spans = _join_pages({page: clean_markdown(value) for page, value in raw.items()})
     images = _image_counts(raw)
     warnings = _heuristic_warnings(raw, images) + _kordoc_warnings(parsed.warnings, raw)
+    warnings += _missing_pages(pages or range(1, count + 1), raw)
     return _Assembled("pptx", count, "slide", text, spans, images, warnings, {})
 
 
