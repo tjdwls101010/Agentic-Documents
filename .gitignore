@@ -1,5 +1,6 @@
 .claude/*
 !.claude/skills/
+!.claude/plans/
 __pycache__/
 .venv/
 .pytest_cache/
