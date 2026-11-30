@@ -693,3 +693,47 @@ def test_image_cover_is_measured_against_the_crop_box(cli, tmp_path, node_path, 
     path = b.write_pdf_with_image(tmp_path / "잘림.pdf", image_size=(400, 400), crop_box=(50, 400, 450, 800))
     env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "글")])}
     assert split(cli("read", path, path_prefix=node_path, env=env))[0]["image_pages"][0]["image_area"] == 1.0
+
+# ---------- lighter reading ----------
+def test_hwp_pages_all_reads_every_page_in_one_rhwp_call_with_headers(cli, tmp_path, fake_rhwp):
+    path = hwp(tmp_path / "a.hwp", "본문 " + LONG)
+    log = tmp_path / "rhwp-calls"
+    env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1", "쪽2", "쪽3"]), "FAKE_RHWP_LOG": str(log)}
+    head, body = split(cli("read", path, "--pages", "all", path_prefix=fake_rhwp, env=env))
+    assert body == "[p.1]\n쪽1\n\n[p.2]\n쪽2\n\n[p.3]\n쪽3"
+    assert head["pages_returned"] == [1, 2, 3] and head["page_basis"] == "estimated"
+    assert sum(line.startswith("export-markdown") for line in log.read_text().splitlines()) == 1
+
+
+def test_pages_all_works_for_paged_formats_and_refuses_the_rest(cli, tmp_path, node_path, fake_kordoc):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, "b " + LONG)
+    log = tmp_path / "kordoc.json"
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "one"), (2, "two")]), "FAKE_KORDOC_LOG": str(log)}
+    head = split(cli("read", path, "--pages", "all", "--ocr", path_prefix=node_path, env=env))[0]
+    assert head["pages_returned"] == [1, 2] and json.loads(log.read_text())["request"]["options"]["pages"] == [1, 2]
+    assert split(cli("read", make_xlsx(tmp_path / "표.xlsx"), "--pages", "all"))[0]["pages_returned"] == [1, 2]
+    refused = cli("read", docx(tmp_path / "a.docx", "글 " + LONG), "--pages", "all")
+    assert refused.code == 2 and "docx" in refused.err
+    assert cli("image", path, "--pages", "all").code == 2
+
+
+def test_values_only_shows_each_cell_once(cli, tmp_path):
+    path = make_xlsx(tmp_path / "표.xlsx")
+    body = split(cli("read", path, "--values-only", "--pages", "2"))[1]
+    row3 = next(line for line in body.split("\n") if line.startswith("| 3 |"))
+    assert "12.5%" in row3 and "1,234,567" in row3 and "[value" not in row3 and "[=" not in row3
+    full = split(cli("read", path, "--pages", "2"))[1]
+    assert len(body) < len(full)
+    assert cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), "--values-only").code == 2
+
+
+def test_values_only_keeps_the_stale_cache_warning(cli, tmp_path):
+    path = make_xlsx(tmp_path / "표.xlsx", full_calc=True)
+    assert [w["code"] for w in split(cli("read", path, "--values-only"))[0]["warnings"]] == ["stale_formula_cache"]
+
+
+def test_runs_of_image_only_lines_fold_into_one(cli, tmp_path, node_path, fake_kordoc):
+    markdown = "글\n\n![image](a.png)\n\n![image](b.png)\n![image](c.png)\n\n끝 ![image](d.png) 뒤\n\n![image](e.png)"
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, markdown)])}
+    head, body = split(cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), path_prefix=node_path, env=env))
+    assert body == "[p.1]\n글\n\n[image ×3]\n\n끝 [image] 뒤\n\n[image]"

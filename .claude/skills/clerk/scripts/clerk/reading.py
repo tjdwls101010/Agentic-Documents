@@ -17,6 +17,7 @@ _IMAGE_MARK = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _EMPHASIS = re.compile(r"\*\*|</?u>")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _SEPARATOR_CELL = re.compile(r":?-+:?")
+_IMAGE_ONLY_LINE = re.compile(r"\[image\]")
 
 # Seongjin: a heuristic for tables whose values are images. It warns when the data rows (header row excluded) have this many empty cells and the page has images, and either the images cover a set share of the page or the table's cells are largely empty. It catches the body wash p.17, self-preferencing p.35 and National Growth Fund p.7.
 # Measured 2026-11-30 on 400 PDFs (2,347 pages) and 400 hwp/hwpx (2,252 pages) from the press corpus: it fires on 6.0% of PDF pages and 11.5% of hwp/hwpx pages, and on hwp/hwpx only 1 of 10 sampled hits had information missing from the text, because rhwp gives no image area and footer logos count as images. A rule that also needs the images to be large would fix that; rhwp would have to report image placement first.
@@ -78,10 +79,33 @@ def _unreadable(code: str) -> Unreadable:
 
 
 def clean_markdown(markdown: str) -> str:
-    """Turn image marks into `[image]` and remove emphasis marks."""
-    text = _IMAGE_MARK.sub("[image]", markdown)
+    """Turn image marks into `[image]`, fold a run of image-only lines into one `[image ×N]`, and remove emphasis marks."""
+    text = _fold_image_lines(_IMAGE_MARK.sub("[image]", markdown))
     text = _EMPHASIS.sub("", text)
     return _BLANK_LINES.sub("\n\n", text).strip("\n")
+
+
+def _fold_image_lines(text: str) -> str:
+    """Image-only pages can carry dozens of `[image]` lines; a run of them (blank lines between allowed) becomes one line with the count."""
+    out, run, gap = [], 0, []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped and not _IMAGE_ONLY_LINE.sub("", stripped).strip():
+            run += stripped.count("[image]")
+            gap = []
+            continue
+        if run and not stripped:
+            gap.append(line)
+            continue
+        if run:
+            out.append("[image]" if run == 1 else f"[image ×{run}]")
+            out.extend(gap)
+            run, gap = 0, []
+        out.append(line)
+    if run:
+        out.append("[image]" if run == 1 else f"[image ×{run}]")
+        out.extend(gap)
+    return "\n".join(out)
 
 
 def _tables(markdown: str) -> list:
@@ -345,7 +369,8 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
         try:
             count = rhwp.page_count(path, binary)
             _check_pages(pages, count)
-            found = rhwp.markdown_pages(path, binary, pages)
+            every = list(pages) == list(range(1, count + 1))
+            found = rhwp.markdown_pages(path, binary, None if every else pages)  # every page in one call
         except rhwp.ToolError as error:
             raise ToolUnavailable(f"rhwp failed: {error}. {_DOCTOR_HINT}") from error
         raw = {page: found.pages[page] for page in pages if page in found.pages}
@@ -409,14 +434,14 @@ def _escape_cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
-def _sheet_markdown(sheet) -> str:
+def _sheet_markdown(sheet, values_only: bool = False) -> str:
     title = f"## {sheet.number}: {sheet.name}" + (f" ({sheet.dimension})" if sheet.dimension else " (empty sheet)")
     if not sheet.cells:
         return title
     rows = {}
     for cell in sheet.cells:
         letters = re.match(r"[A-Z]+", cell.address).group()
-        rows.setdefault(int(cell.address[len(letters) :]), {})[letters] = _escape_cell(cell.line)
+        rows.setdefault(int(cell.address[len(letters) :]), {})[letters] = _escape_cell((cell.display or "") if values_only else cell.line)
     columns = sorted({letters for row in rows.values() for letters in row}, key=lambda letters: (len(letters), letters))
     lines = [title, "| row | " + " | ".join(columns) + " |", "| --- | " + " | ".join("---" for _ in columns) + " |"]
     for number in sorted(rows):
@@ -424,7 +449,7 @@ def _sheet_markdown(sheet) -> str:
     return "\n".join(lines)
 
 
-def _read_xlsx(path: str, pages) -> _Assembled:
+def _read_xlsx(path: str, pages, values_only: bool = False) -> _Assembled:
     try:
         workbook = ooxml.xlsx_workbook(path)
     except ooxml.DocumentError as error:
@@ -437,7 +462,7 @@ def _read_xlsx(path: str, pages) -> _Assembled:
     spans = {}
     position = 0
     for sheet in chosen:
-        piece = _sheet_markdown(sheet)
+        piece = _sheet_markdown(sheet, values_only)
         if pieces:
             position += 2
         spans[sheet.number] = (position, position + len(piece))
@@ -477,8 +502,44 @@ def _kind_of(path: str) -> str:
     raise UsageProblem(f"not a target format (hwp, hwpx, pdf, docx, pptx, xlsx). Open plain text and images with Read: {path}")
 
 
-def read(path: str, *, pages=None, no_tables: bool = False, ocr: bool = False, offset: int = 0, max_chars: int = DEFAULT_MAX_CHARS) -> Reading:
+def _all_pages(path: str, kind: str) -> list:
+    """`--pages all`: 1..page count for the formats with pages."""
+    if kind == "pdf":
+        try:
+            count = pdf.page_count(path)
+        except pdf.DocumentError as error:
+            raise _unreadable(error.reason) from error
+    elif kind in ("hwp", "hwpx"):
+        _validate_by_extract(path)
+        binary = rhwp.find()
+        if binary is None:
+            raise ToolUnavailable(f"reading by page needs rhwp. {_DOCTOR_HINT}")
+        try:
+            count = rhwp.page_count(path, binary)
+        except rhwp.ToolError as error:
+            raise ToolUnavailable(f"rhwp failed: {error}. {_DOCTOR_HINT}") from error
+    elif kind == "pptx":
+        try:
+            count = len(ooxml.slide_media(path))
+        except ooxml.DocumentError as error:
+            raise _unreadable(error.reason) from error
+    elif kind == "xlsx":
+        try:
+            count = len(ooxml.xlsx_workbook(path).sheets)
+        except ooxml.DocumentError as error:
+            raise _unreadable(error.reason) from error
+    else:
+        raise UsageProblem(f"--pages all needs a format with pages (pdf, hwp, hwpx, pptx, xlsx); {kind} has none. Read on with `--offset`")
+    return list(range(1, count + 1))
+
+
+def read(path: str, *, pages=None, no_tables: bool = False, ocr: bool = False, offset: int = 0, max_chars: int = DEFAULT_MAX_CHARS, values_only: bool = False) -> Reading:
+    """pages: a list of page numbers, "all", or None."""
     kind = _kind_of(path)
+    if values_only and kind != "xlsx":
+        raise UsageProblem("--values-only is for xlsx only")
+    if pages == "all":
+        pages = _all_pages(path, kind)
     if no_tables and kind != "pdf":
         raise UsageProblem("--no-tables is for pdf only")
     if ocr and kind != "pdf":
@@ -494,7 +555,7 @@ def read(path: str, *, pages=None, no_tables: bool = False, ocr: bool = False, o
     elif kind == "pptx":
         assembled = _read_pptx(path, pages)
     elif kind == "xlsx":
-        assembled = _read_xlsx(path, pages)
+        assembled = _read_xlsx(path, pages, values_only)
     else:
         assembled = _read_by_kordoc_only(path, kind, pages)
     return _finish(path, assembled, offset, max_chars)

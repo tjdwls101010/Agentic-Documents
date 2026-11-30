@@ -78,7 +78,12 @@ def _crop(text):
 
 
 # argparse names the type in its error ("invalid <name> value"), so the names say what is expected.
+def _read_pages(text):
+    return "all" if text == "all" else _page_range(text)
+
+
 _non_negative.__name__ = "non-negative integer"
+_read_pages.__name__ = "page range or all"
 _positive.__name__ = "positive integer"
 _page_range.__name__ = "page range"
 _crop.__name__ = "region"
@@ -169,7 +174,7 @@ Output (first line is one JSON line, then the text):
 pdf: when a same-named PDF is in the same folder, this field gives its path. The text is this file's, not that PDF's (their contents may differ).
 sheets (xlsx): [{n, name, dimension}].
 pages_returned: pages in this chunk. image_pages: [{page, images, image_area}] for pages with images in this chunk. image_area is the fraction of the page area and is null outside pdf. For a whole-file hwp or hwpx read it covers every page of the document. null when unknown.
-Pages are marked with a `[p.N]` heading. Images not in the text appear as `[image]`. Unlike snippets, the text is not folded.
+Pages are marked with a `[p.N]` heading. Images not in the text appear as `[image]`; a run of lines holding only images becomes one `[image ×N]` (image_pages keeps the counts). Unlike snippets, the text is not folded.
 
 page_basis:
   physical: pdf physical page order. May differ from printed page numbers.
@@ -177,13 +182,13 @@ page_basis:
   slide: pptx display order. sheet: xlsx sheet order. none: docx, or no tool to fix pages.
 
 By format:
-  hwp, hwpx: without --pages, the whole document (no page markers in the text; page_count and image_pages come from rhwp). With --pages, rhwp's text for those pages (with page headings).
+  hwp, hwpx: without --pages, the whole document (no page markers in the text; page_count and image_pages come from rhwp). With --pages, rhwp's text for those pages (with page headings and page warnings); --pages all gives every page that way.
   pdf: page headings `[p.N]`. pptx: slide headings `[p.N]`. docx: has no pages, so --pages is an error; read on with --offset.
   xlsx: per sheet, `## N: name (range)` and a table with column letters and row numbers. Empty rows and columns are dropped and the numbers stay as in the file. A cell shows its displayed value, `[value …]` when the stored value differs, and `[=…]` for a formula. A formula cell's value is the cache saved in the file and is not recalculated.
   HWP 3.x, .hml and .xls are attempted only (page_basis none).
 
 warnings: [{code, pages, message}]. They are heuristics; no warning does not mean safe. They cover every page this call read, not only the pages in this chunk.
-  empty_cells_with_images: the page has images and a table with empty cells. The values may be images. Look with `image`. For hwp and hwpx rhwp gives no image area, so any image counts and it often fires on pages whose only images are logos; a whole-file hwp or hwpx read has no pages to attach it to.
+  empty_cells_with_images: the page has images and a table with empty cells. The values may be images. Look with `image`. For hwp and hwpx rhwp gives no image area, so any image counts and it often fires on pages whose only images are logos; a whole-file hwp or hwpx read has no pages to attach it to, so read with --pages (all for every page) to get it.
   images_not_in_text: pdf pages whose images cover at least 10% of the page, overlaps counted once (and that did not get empty_cells_with_images). What is inside the images (tables drawn as pictures, charts, screenshots) may be missing from the text; only the area is measured. Look with `image`.
   layout_suspect: columns or a two-page spread may have been taken for a table, or the reading order is mixed. Look with `--no-tables` or `image`.
   table_may_span_pages: a table spanning pages may appear whole on each page.
@@ -261,7 +266,8 @@ def _build_parser():
 
     read = commands.add_parser("read", help="read one file", description=_READ_HELP, formatter_class=_formatter)
     read.add_argument("file", metavar="FILE", help="file to read")
-    read.add_argument("--pages", metavar="R", type=_page_range, help="pages to read. Same syntax as Read's pages (3, 1-5, 1,3,5-7). Pages start at 1. Slides for pptx, sheet numbers for xlsx")
+    read.add_argument("--pages", metavar="R", type=_read_pages, help="pages to read. Same syntax as Read's pages (3, 1-5, 1,3,5-7), or all. Pages start at 1. Slides for pptx, sheet numbers for xlsx. all reads every page with page headings and page warnings, which for hwp and hwpx is otherwise only a whole-file read without them; docx, HWP 3.x, .hml and .xls have no pages (exit 2)")
+    read.add_argument("--values-only", action="store_true", help="xlsx only. Each cell shows only its displayed value: no `[value …]` and no `[=formula]`, and a formula without a saved value is empty. Much shorter for formula-heavy workbooks")
     read.add_argument("--no-tables", action="store_true", help="pdf only. Turn table detection off and output in reading order. For pages where columns or a spread were taken for a table. Real tables may break, so it is not the default")
     read.add_argument("--ocr", action="store_true", help="pdf only. OCR the given pages: pages without a text layer, and image regions kordoc finds on pages that have one. --pages is required. Takes 1-3 seconds per page and is hard to stop once started. Image values inside tables may not come out even with OCR. The first use downloads the models (about 18MB). For other formats look with `image`")
     read.add_argument("--offset", type=_non_negative, default=0, help="character position in the assembled text (default 0). Pass next_offset as is")
@@ -310,7 +316,7 @@ def _run_text(args):
 def _run_read(args):
     from clerk import reading
 
-    result = reading.read(args.file, pages=args.pages, no_tables=args.no_tables, ocr=args.ocr, offset=args.offset, max_chars=args.max_chars)
+    result = reading.read(args.file, pages=args.pages, no_tables=args.no_tables, ocr=args.ocr, offset=args.offset, max_chars=args.max_chars, values_only=args.values_only)
     sys.stdout.write(json.dumps(result.header, ensure_ascii=False) + "\n" + result.text)
     sys.stdout.flush()
     return EXIT_OK
