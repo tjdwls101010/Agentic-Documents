@@ -185,6 +185,7 @@ warnings: [{code, pages, message}]. They are heuristics; no warning does not mea
   table_may_span_pages: a table spanning pages may appear whole on each page.
   stale_formula_cache: formula cell values may be out of date.
   page_count_unavailable: rhwp is unavailable, so pages are unknown.
+  page_count_differs: hwp or hwpx whose rhwp page count differs from its one same-named PDF in the folder (the message gives both). Equal counts do not mean the pages correspond.
   pages_missing: pages asked for (all pages when --pages is absent; pdf, pptx, and hwp or hwpx with --pages) that the reader did not return, so their text is absent. A page returned with empty text is not listed.
   Other kordoc codes (SKIPPED_IMAGE, NEEDS_OCR, OCR_LOW_CONF, etc.) are passed through as they are.
 

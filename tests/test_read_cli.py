@@ -338,6 +338,37 @@ def test_hwp_pages_use_rhwp_markdown_with_headers(cli, tmp_path, fake_rhwp):
     assert cli("read", path, "--pages", "4", path_prefix=fake_rhwp, env=env).code == 2
 
 
+def page_count_warnings(head):
+    return [w for w in head["warnings"] if w["code"] == "page_count_differs"]
+
+
+def test_a_same_named_pdf_with_another_page_count_is_reported(cli, tmp_path, fake_rhwp, node_path, fake_kordoc):
+    path = hwpx(tmp_path / "보도.hwpx", "본문 " + LONG)
+    pdf(tmp_path / "보도.pdf", "a " + LONG, "b " + LONG)
+    env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1", "쪽2", "쪽3"]), "FAKE_KORDOC_RESULT": kordoc_result(markdown="전체")}
+    for extra in (["--pages", "1"], []):
+        head = split(cli("read", path, *extra, path_prefix=f"{node_path}:{fake_rhwp}", env=env))[0]
+        warning = page_count_warnings(head)
+        assert len(warning) == 1, extra
+        assert "3" in warning[0]["message"] and "2" in warning[0]["message"] and "image" in warning[0]["message"]
+
+
+def test_page_count_is_not_compared_without_exactly_one_readable_pdf(cli, tmp_path, fake_rhwp):
+    env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1", "쪽2", "쪽3"])}
+    same = hwpx(tmp_path / "같음" / "보도.hwpx", "본문 " + LONG)
+    pdf(tmp_path / "같음" / "보도.pdf", "a " + LONG, "b " + LONG, "c " + LONG)
+    assert page_count_warnings(split(cli("read", same, "--pages", "1", path_prefix=fake_rhwp, env=env))[0]) == []
+    two = hwpx(tmp_path / "둘" / "보도.hwpx", "본문 " + LONG)
+    pdf(tmp_path / "둘" / "보도.pdf", "a " + LONG)
+    pdf(tmp_path / "둘" / "보도..pdf", "a " + LONG)
+    assert page_count_warnings(split(cli("read", two, "--pages", "1", path_prefix=fake_rhwp, env=env))[0]) == []
+    broken = hwpx(tmp_path / "깨짐" / "보도.hwpx", "본문 " + LONG)
+    (tmp_path / "깨짐" / "보도.pdf").write_bytes(b"%PDF-1.4 garbage")
+    assert page_count_warnings(split(cli("read", broken, "--pages", "1", path_prefix=fake_rhwp, env=env))[0]) == []
+    alone = hwpx(tmp_path / "홀로" / "보도.hwpx", "본문 " + LONG)
+    assert page_count_warnings(split(cli("read", alone, "--pages", "1", path_prefix=fake_rhwp, env=env))[0]) == []
+
+
 def test_hwp_pages_without_rhwp_is_exit_4(cli, tmp_path):
     result = cli("read", hwp(tmp_path / "a.hwp", "본문 " + LONG), "--pages", "1")
     assert result.code == 4 and "doctor --fix" in result.err

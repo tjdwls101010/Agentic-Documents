@@ -162,17 +162,29 @@ def _missing_pages(requested, returned) -> list:
     return [_warning("pages_missing", missing, "the reader returned nothing for these pages, so their text is absent. Look with `image` or read them again with `--pages`")]
 
 
-def _same_name_pdf(path: str) -> str | None:
+def _same_name_pdfs(path: str) -> list:
     folder, name = os.path.split(path)
     stem = normalize.document_stem(name)
     try:
         names = os.listdir(folder or os.curdir)
     except OSError:
-        return None
-    for other in sorted(names):
-        if other != name and other.lower().endswith(".pdf") and normalize.document_stem(other) == stem:
-            return os.path.join(folder, other)
-    return None
+        return []
+    return [os.path.join(folder, other) for other in sorted(names) if other != name and other.lower().endswith(".pdf") and normalize.document_stem(other) == stem]
+
+
+def _page_count_warning(path: str, count: int) -> list:
+    """Compare rhwp's page count with the one same-named PDF, when there is exactly one and it opens."""
+    twins = _same_name_pdfs(path)
+    if len(twins) != 1:
+        return []
+    try:
+        twin_count = pdf.page_count(twins[0])
+    except pdf.DocumentError:
+        return []
+    if twin_count == count:
+        return []
+    message = f"rhwp lays this file out in {count} pages but the same-named PDF has {twin_count}, so page numbers here and in the PDF drift apart. Cite pages from the PDF, or check with `image`"
+    return [_warning("page_count_differs", [], message)]
 
 
 def _check_pages(pages, count: int) -> None:
@@ -290,6 +302,7 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
         warnings = [_warning("table_may_span_pages", list(pages), "a table spanning pages may appear whole on each page")]
         warnings += _heuristic_warnings(raw, images)
         warnings += _missing_pages(pages, found.pages)
+        warnings += _page_count_warning(path, count)
         return _Assembled(kind, count, "estimated", text, spans, images, warnings, {})
     try:
         parsed = _kordoc_parse(path, {})
@@ -305,6 +318,7 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
     except rhwp.ToolError as error:
         warnings.append(_warning("page_count_unavailable", [], f"the page count and pages with images are unknown: {error}. {_DOCTOR_HINT}"))
         return _Assembled(kind, None, "none", text, {}, None, warnings, {})
+    warnings += _page_count_warning(path, found.page_count)
     return _Assembled(kind, found.page_count, "estimated", text, {}, _image_counts(found.pages), warnings, {})
 
 
@@ -458,7 +472,7 @@ def _finish(path: str, assembled: _Assembled, offset: int, max_chars: int) -> Re
         **assembled.extra,
     }
     if assembled.kind != "pdf":
-        twin = _same_name_pdf(path)
-        if twin:
-            header["pdf"] = twin
+        twins = _same_name_pdfs(path)
+        if twins:
+            header["pdf"] = twins[0]
     return Reading(header, chunk)
