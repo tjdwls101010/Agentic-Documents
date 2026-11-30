@@ -63,6 +63,8 @@ FAKE_RHWP = """#!{python}
 import json, os, sys, time
 args = sys.argv[1:]
 mode = os.environ.get("FAKE_RHWP_MODE", "ok")
+if os.environ.get("FAKE_RHWP_LOG") and args[:1] != ["--version"]:
+    open(os.environ["FAKE_RHWP_LOG"], "a").write(" ".join(args) + "\\n")
 if args[:1] == ["--version"]:
     print("rhwp v" + os.environ.get("FAKE_RHWP_VERSION", "0.8.7"))
     sys.exit(0)
@@ -76,6 +78,9 @@ if mode == "garbage":
     print("not json")
     sys.exit(0)
 if mode == "truncated":
+    print(json.dumps({{"pageCount": 1, "pages": [], "truncated": True, "omittedCount": 1}}))
+    sys.exit(0)
+if args[:1] == ["export-text"] and os.environ.get("FAKE_RHWP_TEXT_MODE") == "truncated":
     print(json.dumps({{"pageCount": 1, "pages": [], "truncated": True, "omittedCount": 1}}))
     sys.exit(0)
 if args[:1] == ["export-text"]:

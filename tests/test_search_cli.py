@@ -694,3 +694,90 @@ def test_a_line_break_where_the_source_had_no_space_is_not_an_exact_page(cli, tm
     wrapped = json.dumps(["표지", "도록 재발 \n방지를"])
     entry = cli("search", "재발 방지", tmp_path, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": wrapped}).json["results"][0]["files"][0]
     assert entry["pages"] == [2]
+# ---------- lighter output and case ----------
+def three_files(tmp_path):
+    hwpx(tmp_path / "a.hwpx", "찾는말 찾는말 " + LONG)
+    hwpx(tmp_path / "b.hwpx", "찾는 말 " + LONG)
+    hwpx(tmp_path / "c.hwpx", "찾는말 " + LONG)
+    hwpx(tmp_path / "찾는말 제목.hwpx", "다른 글 " + LONG)
+
+
+SAME_IN_EVERY_MODE = ("files_scanned", "documents_hit", "exact_documents", "spacing_only_documents", "filename_only_documents", "by_folder", "globs")
+
+
+def test_output_modes_agree_on_the_summary_and_coverage(cli, tmp_path, fake_rhwp):
+    three_files(tmp_path)
+    (tmp_path / "x.zip").write_bytes(b"PK")
+    calls = {mode: cli("search", "찾는말", tmp_path, "--output", mode, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": "[]"}).json for mode in ("documents", "files", "count")}
+    for mode, data in calls.items():
+        assert {key: data["summary"][key] for key in SAME_IN_EVERY_MODE} == {key: calls["documents"]["summary"][key] for key in SAME_IN_EVERY_MODE}, mode
+        assert data["coverage"] == calls["documents"]["coverage"], mode
+    assert set(calls["files"]) == {"summary", "files", "coverage"} and set(calls["count"]) == {"summary", "coverage"}
+    assert calls["count"]["summary"]["returned"] == 0 and calls["count"]["summary"]["next_offset"] is None
+
+
+def test_files_output_lists_body_hits_by_count_without_snippets_or_pages(cli, tmp_path, fake_rhwp):
+    three_files(tmp_path)
+    log = tmp_path / "rhwp-called"
+    data = cli("search", "찾는말", tmp_path, "--output", "files", path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": "[]", "FAKE_RHWP_LOG": str(log)}).json
+    assert [(os.path.basename(f["path"]), f["exact"], f["spacing_variants"]) for f in data["files"]] == [("a.hwpx", 2, 0), ("c.hwpx", 1, 0), ("b.hwpx", 0, 1)]
+    assert all(set(f) == {"path", "kind", "exact", "spacing_variants"} for f in data["files"])
+    assert data["summary"]["filename_only_documents"] == 1 and data["summary"]["returned"] == 3
+    assert not log.exists()
+    cli("search", "찾는말", tmp_path, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": "[]", "FAKE_RHWP_LOG": str(log)})
+    assert log.exists()  # the documents mode does call rhwp, so the check above can fail
+
+
+def test_files_output_pages_through_the_list(cli, tmp_path):
+    for n in range(5):
+        hwpx(tmp_path / f"{n}.hwpx", "찾는말 " * (5 - n) + LONG)
+    first = cli("search", "찾는말", tmp_path, "--output", "files", "--limit", "2").json
+    assert [os.path.basename(f["path"]) for f in first["files"]] == ["0.hwpx", "1.hwpx"] and first["summary"]["next_offset"] == 2
+    rest = cli("search", "찾는말", tmp_path, "--output", "files", "--offset", "2").json
+    assert [os.path.basename(f["path"]) for f in rest["files"]] == ["2.hwpx", "3.hwpx", "4.hwpx"] and rest["summary"]["next_offset"] is None
+    tiny = cli("search", "찾는말", tmp_path, "--output", "files", "--max-chars", "1").json
+    assert len(tiny["files"]) == 1 and tiny["summary"]["next_offset"] == 1
+
+
+def test_files_output_default_limit_is_500(cli, tmp_path):
+    for n in range(25):
+        hwpx(tmp_path / f"{n:02}.hwpx", "찾는말 " + LONG)
+    assert len(cli("search", "찾는말", tmp_path, "--output", "files").json["files"]) == 25
+    assert cli("search", "찾는말", tmp_path).json["summary"]["returned"] == 20
+
+
+def test_coverage_only_with_another_output_is_exit_2(cli, tmp_path):
+    assert cli("search", "말", tmp_path, "--coverage-only", "--output", "count").code == 2
+
+
+def test_ignore_case_applies_to_text_names_and_and_words(cli, tmp_path):
+    hwpx(tmp_path / "Report.hwpx", "The STABLECOIN rules and Basel " + LONG)
+    assert cli("search", "stablecoin", tmp_path).json["summary"]["documents_hit"] == 0
+    data = cli("search", "stablecoin", tmp_path, "-i", "--and", "basel").json
+    assert data["results"][0]["files"][0]["exact"] == 1 and "STABLECOIN" in data["results"][0]["snippets"][0]["text"]
+    assert cli("search", "report", tmp_path, "--ignore-case").json["results"][0]["filename_match"] is True
+
+
+def test_ignore_case_keeps_a_regex_as_written(cli, tmp_path):
+    # Folding the pattern's case would turn `\D` into `\d`.
+    hwpx(tmp_path / "a.hwpx", "Code AB12 " + LONG)
+    assert cli("search", r"ab\D", tmp_path, "--regex", "-i").json["summary"]["documents_hit"] == 0
+    assert cli("search", r"ab\d\d", tmp_path, "--regex", "-i").json["summary"]["documents_hit"] == 1
+
+
+def test_ignore_case_marks_hwp_pages_with_the_same_rule(cli, tmp_path, fake_rhwp):
+    hwpx(tmp_path / "a.hwpx", "Basel III rules and basel iii " + LONG)
+    pages = json.dumps(["표지", "BASEL\nIII", "baseliii"])
+    entry = cli("search", "basel iii", tmp_path, "-i", path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": pages}).json["results"][0]["files"][0]
+    assert entry["exact"] == 2 and entry["pages"] == [2]
+
+
+
+def test_files_output_counts_separators_against_max_chars(cli, tmp_path):
+    hwpx(tmp_path / "a.hwpx", "찾는말 " + LONG)
+    hwpx(tmp_path / "b.hwpx", "찾는말 " + LONG)
+    whole = cli("search", "찾는말", tmp_path, "--output", "files").json["files"]
+    budget = sum(len(json.dumps(entry, ensure_ascii=False)) for entry in whole)
+    capped = cli("search", "찾는말", tmp_path, "--output", "files", "--max-chars", str(budget)).json
+    assert len(json.dumps(capped["files"], ensure_ascii=False)) <= budget or len(capped["files"]) == 1
+    assert capped["summary"]["next_offset"] == 1

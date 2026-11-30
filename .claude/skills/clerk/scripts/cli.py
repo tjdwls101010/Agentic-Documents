@@ -78,7 +78,12 @@ def _crop(text):
 
 
 # argparse names the type in its error ("invalid <name> value"), so the names say what is expected.
+def _read_pages(text):
+    return "all" if text == "all" else _page_range(text)
+
+
 _non_negative.__name__ = "non-negative integer"
+_read_pages.__name__ = "page range or all"
 _positive.__name__ = "positive integer"
 _page_range.__name__ = "page range"
 _crop.__name__ = "region"
@@ -92,7 +97,7 @@ _SEARCH_HELP = """Find words in files or folders without splitting by format. Th
 
 How matching works:
 Text and query are folded with NFKC before matching (`①` becomes `1`, enclosed characters such as `㈜` are spelled out with parentheses, full-width becomes half-width). Compatibility jamo (bullets such as `ㅇ`) are kept as they are.
-Matching is case-sensitive. For case-insensitive search use `--regex '(?i)word'`.
+Matching is case-sensitive unless -i is given. -i compiles the query, --and words, file-name matching and hwp page finding with re.IGNORECASE; a --regex is left as written and only gets the flag. Python's rules apply, so `ß` does not match `ss`.
 A plain query counts exact matches and spacing variants separately. Variants with punctuation in between are not caught; use `--regex` for those.
 The match unit is the whole file for hwp, hwpx and docx, the page for pdf, the slide for pptx and the cell for xlsx. Words that cross a unit boundary are not found.
 A line break is a paragraph boundary and is not crossed. Only pdf line breaks are typeset lines and are crossed.
@@ -103,7 +108,10 @@ Each PATH is a root; no PATH means the current folder. --glob is matched against
 Hidden files and folders, and Office lock files (`~$name.docx` and the like), are skipped inside folders and not counted. A file given directly as a PATH is read even when hidden or a lock file; --glob still applies to it, matched against its name. Symlinks are followed, and a folder reached by several paths is walked under each of them.
 The format is decided by content (an HWP named `.hwpx` is still read). Known non-targets (zip, doc, images, plain text, etc.) are not opened.
 
-Output (one JSON document):
+Output (one JSON document). --output picks how much comes back; whichever it is, the summary counts (files_scanned, documents_hit, exact_documents, spacing_only_documents, filename_only_documents, by_folder) and coverage are the same:
+  documents (default): {summary, results, coverage} as below.
+  files: {summary, files, coverage}. files[] is {path, kind, exact, spacing_variants} for every file with a body hit, most exact matches first, then most spacing variants, then path; a document group whose files match only by name, with no body hit, is counted in summary.filename_only_documents. --limit defaults to 500, --offset and next_offset step through this list, and --max-chars caps the JSON size of files (at least one entry is returned). No snippets and no hwp or hwpx pages are made, so --snippets and --context have no effect and it is cheaper.
+  count: {summary, coverage}; returned is 0 and next_offset is null.
 summary: globs ({include, exclude} as applied), query, files_scanned, documents_hit, exact_documents, spacing_only_documents, filename_only_documents, seconds, by_folder (documents per folder directly under the root), returned, next_offset, notes.
 results[]: in rank order. document (name of the group of same-named files in one folder), filename_match (the name matched; listed even with 0 in the text), files, other_files (paths of files in the group that did not match), snippets.
 files[]: path, kind, exact, spacing_variants, pages or cells (see below), page_basis.
@@ -126,7 +134,7 @@ If the results exceed --max-chars they are cut and next_offset is given. Passing
 
 Exit codes:
 0: success. Also 0 with no hits and with unreadable files (reported in coverage).
-2: usage error (missing path, regex error, empty query).
+2: usage error (missing path, regex error, empty query, --coverage-only with --output files or count).
 130: interrupted.
 
 For combinations `search` does not offer (another regex tool, two words on one line, etc.), pipe `text` into `rg` or `awk`.
@@ -166,7 +174,7 @@ Output (first line is one JSON line, then the text):
 pdf: when a same-named PDF is in the same folder, this field gives its path. The text is this file's, not that PDF's (their contents may differ).
 sheets (xlsx): [{n, name, dimension}].
 pages_returned: pages in this chunk. image_pages: [{page, images, image_area}] for pages with images in this chunk. image_area is the fraction of the page area and is null outside pdf. For a whole-file hwp or hwpx read it covers every page of the document. null when unknown.
-Pages are marked with a `[p.N]` heading. Images not in the text appear as `[image]`. Unlike snippets, the text is not folded.
+Pages are marked with a `[p.N]` heading. Images not in the text appear as `[image]`; a run of lines holding only images becomes one `[image ×N]` (image_pages keeps the counts). Unlike snippets, the text is not folded.
 
 page_basis:
   physical: pdf physical page order. May differ from printed page numbers.
@@ -174,13 +182,13 @@ page_basis:
   slide: pptx display order. sheet: xlsx sheet order. none: docx, or no tool to fix pages.
 
 By format:
-  hwp, hwpx: without --pages, the whole document (no page markers in the text; page_count and image_pages come from rhwp). With --pages, rhwp's text for those pages (with page headings).
+  hwp, hwpx: without --pages, the whole document (no page markers in the text; page_count and image_pages come from rhwp). With --pages, rhwp's text for those pages (with page headings and page warnings); --pages all gives every page that way.
   pdf: page headings `[p.N]`. pptx: slide headings `[p.N]`. docx: has no pages, so --pages is an error; read on with --offset.
   xlsx: per sheet, `## N: name (range)` and a table with column letters and row numbers. Empty rows and columns are dropped and the numbers stay as in the file. A cell shows its displayed value, `[value …]` when the stored value differs, and `[=…]` for a formula. A formula cell's value is the cache saved in the file and is not recalculated.
   HWP 3.x, .hml and .xls are attempted only (page_basis none).
 
 warnings: [{code, pages, message}]. They are heuristics; no warning does not mean safe. They cover every page this call read, not only the pages in this chunk.
-  empty_cells_with_images: the page has images and a table with empty cells. The values may be images. Look with `image`. For hwp and hwpx rhwp gives no image area, so any image counts and it often fires on pages whose only images are logos; a whole-file hwp or hwpx read has no pages to attach it to.
+  empty_cells_with_images: the page has images and a table with empty cells. The values may be images. Look with `image`. For hwp and hwpx rhwp gives no image area, so any image counts and it often fires on pages whose only images are logos; a whole-file hwp or hwpx read has no pages to attach it to, so read with --pages (all for every page) to get it.
   images_not_in_text: pdf pages whose images cover at least 10% of the page, overlaps counted once (and that did not get empty_cells_with_images). What is inside the images (tables drawn as pictures, charts, screenshots) may be missing from the text; only the area is measured. Look with `image`.
   layout_suspect: columns or a two-page spread may have been taken for a table, or the reading order is mixed. Look with `--no-tables` or `image`.
   table_may_span_pages: a table spanning pages may appear whole on each page.
@@ -247,16 +255,19 @@ def _build_parser():
     search.add_argument("--and", dest="ands", metavar="Q", action="append", default=[], help="words that must also be in the same file's text. Repeatable. Matched the same way as the main query; counts and pages use the main query only. When given, file names are not matched")
     search.add_argument("--regex", action="store_true", help="treat QUERY and --and as Python regular expressions. Matched against the folded text with re.M; the query is not folded. Every match counts as exact")
     search.add_argument("--glob", metavar="G", action="append", default=[], help="match the path relative to the root with fnmatch (`*` also crosses `/`). Repeatable: a file is in scope if it matches any glob not starting with `!` (or there are none) and no glob starting with `!`. A leading `\\!` stands for a literal `!`")
-    search.add_argument("--limit", type=_positive, default=20, help="documents per call (default 20)")
-    search.add_argument("--offset", type=_non_negative, default=0, help="documents to skip (default 0). Pass next_offset as is")
+    search.add_argument("--output", choices=("documents", "files", "count"), default="documents", help="how much to return (default documents): documents with snippets and pages, files (one line per file with a body hit, no snippets or pages), or count (summary and coverage only). The summary counts and coverage are the same in every mode")
+    search.add_argument("-i", "--ignore-case", action="store_true", help="match regardless of case (re.IGNORECASE). A --regex is left as written")
+    search.add_argument("--limit", type=_positive, default=None, help="entries per call (default 20 documents, or 500 files with --output files)")
+    search.add_argument("--offset", type=_non_negative, default=0, help="entries to skip: documents, or files with --output files (default 0). Pass next_offset as is")
     search.add_argument("--max-chars", type=_positive, default=20000, help="character limit for the results part (default 20000)")
     search.add_argument("--snippets", type=_non_negative, default=3, help="snippets per document (default 3)")
     search.add_argument("--context", type=_non_negative, default=40, help="characters before and after a snippet (default 40)")
-    search.add_argument("--coverage-only", action="store_true", help="give no results; print every coverage item as NDJSON, one per line, without limit. Each line has type (unreadable, no_text, image_only_pages, embedded_images, not_read) and path. QUERY does not affect coverage")
+    search.add_argument("--coverage-only", action="store_true", help="give no results; print every coverage item as NDJSON, one per line, without limit. Each line has type (unreadable, no_text, image_only_pages, embedded_images, not_read) and path. QUERY does not affect coverage. Only with --output documents (the default)")
 
     read = commands.add_parser("read", help="read one file", description=_READ_HELP, formatter_class=_formatter)
     read.add_argument("file", metavar="FILE", help="file to read")
-    read.add_argument("--pages", metavar="R", type=_page_range, help="pages to read. Same syntax as Read's pages (3, 1-5, 1,3,5-7). Pages start at 1. Slides for pptx, sheet numbers for xlsx")
+    read.add_argument("--pages", metavar="R", type=_read_pages, help="pages to read. Same syntax as Read's pages (3, 1-5, 1,3,5-7), or all. Pages start at 1. Slides for pptx, sheet numbers for xlsx. all reads every page with page headings and page warnings, which for hwp and hwpx is otherwise only a whole-file read without them; docx, HWP 3.x, .hml and .xls have no pages (exit 2)")
+    read.add_argument("--values-only", action="store_true", help="xlsx only. Each cell shows only its displayed value: no `[value …]` and no `[=formula]`, and a formula without a saved value is empty. Much shorter for formula-heavy workbooks")
     read.add_argument("--no-tables", action="store_true", help="pdf only. Turn table detection off and output in reading order. For pages where columns or a spread were taken for a table. Real tables may break, so it is not the default")
     read.add_argument("--ocr", action="store_true", help="pdf only. OCR the given pages: pages without a text layer, and image regions kordoc finds on pages that have one. --pages is required. Takes 1-3 seconds per page and is hard to stop once started. Image values inside tables may not come out even with OCR. The first use downloads the models (about 18MB). For other formats look with `image`")
     read.add_argument("--offset", type=_non_negative, default=0, help="character position in the assembled text (default 0). Pass next_offset as is")
@@ -284,12 +295,14 @@ def _print_json(document):
 def _run_search(args):
     from clerk import search
 
-    query = search.Query(args.query, tuple(args.ands), args.regex, args.snippets, args.context)
+    query = search.Query(args.query, tuple(args.ands), args.regex, args.snippets, args.context, args.ignore_case)
+    if args.coverage_only and args.output != "documents":
+        raise search.UsageError("--coverage-only gives coverage items only; it cannot be combined with --output files or count")
     if args.coverage_only:
         for record in search.coverage_records(args.paths, args.glob, query):
             _print_json(record)
     else:
-        _print_json(search.run(args.paths, args.glob, query, limit=args.limit, offset=args.offset, max_chars=args.max_chars))
+        _print_json(search.run(args.paths, args.glob, query, limit=args.limit, offset=args.offset, max_chars=args.max_chars, output=args.output))
     return EXIT_OK
 
 
@@ -303,7 +316,7 @@ def _run_text(args):
 def _run_read(args):
     from clerk import reading
 
-    result = reading.read(args.file, pages=args.pages, no_tables=args.no_tables, ocr=args.ocr, offset=args.offset, max_chars=args.max_chars)
+    result = reading.read(args.file, pages=args.pages, no_tables=args.no_tables, ocr=args.ocr, offset=args.offset, max_chars=args.max_chars, values_only=args.values_only)
     sys.stdout.write(json.dumps(result.header, ensure_ascii=False) + "\n" + result.text)
     sys.stdout.flush()
     return EXIT_OK
