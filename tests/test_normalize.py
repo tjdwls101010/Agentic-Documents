@@ -1,5 +1,5 @@
 """기대값은 손으로 풀었다. normalize의 약속: 접기와 두 패턴."""
-from documents import normalize
+from clerk import normalize
 
 
 def counts(query, text, line_wrapped=False):

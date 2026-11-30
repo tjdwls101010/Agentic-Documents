@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from documents import scan
+from clerk import scan
 from tests import builders as b
 from tests import workers
 
@@ -52,7 +52,7 @@ def test_fifo_is_not_opened(tmp_path):
 def test_hidden_entries_are_skipped_inside_folders_but_opened_when_named(tmp_path):
     touch(tmp_path / ".숨김.pdf")
     touch(tmp_path / ".숨김폴더" / "안.pdf")
-    touch(tmp_path / ".documents" / "pages" / "x.pdf")
+    touch(tmp_path / ".clerk" / "pages" / "x.pdf")
     touch(tmp_path / "보임.pdf")
     assert rels(scan.discover([str(tmp_path)])) == ["보임.pdf"]
     assert rels(scan.discover([str(tmp_path / ".숨김.pdf")])) == [".숨김.pdf"]
@@ -174,7 +174,7 @@ def test_coverage_summary_lists_and_caps(tmp_path):
 def test_facts_from_extracted(tmp_path):
     long_text = "Hello searchable pdf text body and it goes on past fifty letters here"
     path = b.write_pdf(tmp_path / "a.pdf", [long_text, None])
-    from documents import extract
+    from clerk import extract
 
     facts = scan.facts_of(str(path), extract.extract(path))
     assert facts.image_only_pages == [2] and facts.no_text is False

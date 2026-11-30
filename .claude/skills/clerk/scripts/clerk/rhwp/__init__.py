@@ -103,7 +103,7 @@ def _short_link(path, folder: str) -> str:
 
 def markdown_pages(path, binary: str, pages=None) -> MarkdownPages:
     """쪽별 Markdown을 준다. pages(1기준)가 없으면 모든 쪽이다. 그림은 `![image N](…)`로 나오고 임시 assets는 버린다."""
-    with tempfile.TemporaryDirectory(prefix="documents-rhwp-") as folder:
+    with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
         link = _short_link(path, folder)
         output = os.path.join(folder, "out")
         collected = {}
@@ -136,7 +136,7 @@ def page_count(path, binary: str) -> int:
 
 def render_page(path, binary: str, page: int, target, scale: float = 1.0) -> None:
     """쪽(1기준)을 배율 scale로 그려 target에 옮긴다. 한 쪽이면 `원본이름.png`가 되므로 빈 임시 폴더에서 집는다."""
-    with tempfile.TemporaryDirectory(prefix="documents-rhwp-") as folder:
+    with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
         link = _short_link(path, folder)
         output = os.path.join(folder, "out")
         try:
@@ -175,9 +175,9 @@ def install() -> None:
     name, expected = archive
     target = installed_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="documents-rhwp-") as folder:
+    with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
         downloaded = os.path.join(folder, name)
-        request = urllib.request.Request(_RELEASE.format(version=VERSION, name=name), headers={"User-Agent": "documents-skill"})
+        request = urllib.request.Request(_RELEASE.format(version=VERSION, name=name), headers={"User-Agent": "clerk-skill"})
         try:
             with urllib.request.urlopen(request, timeout=_DOWNLOAD_TIMEOUT) as response, open(downloaded, "wb") as stream:
                 shutil.copyfileobj(response, stream)

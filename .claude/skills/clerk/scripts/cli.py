@@ -9,7 +9,7 @@
 #     "pypdfium2==5.14.0",
 # ]
 # ///
-"""documents 스킬의 유일한 진입점. 파서, 도움말, 분기, 종료 코드만 둔다."""
+"""clerk 스킬의 유일한 진입점. 파서, 도움말, 분기, 종료 코드만 둔다."""
 import argparse
 import json
 import os
@@ -213,7 +213,7 @@ _IMAGE_HELP = """쪽 그림이나 내장 그림을 PNG 등으로 만들고 경�
 출력(JSON 하나): {"kind", "source", "page_basis", "images": [{"page", "path", "width", "height", "source_name"}], "skipped": [{"page", "source_name", "reason"}]}
 path는 절대 경로다. BMP는 PNG로 바꾼다. EMF·WMF처럼 못 여는 형식은 skipped다(reason: unsupported_format, too_large).
 
-쓰는 곳: --out-dir, 없으면 작업 폴더의 `.documents/pages/`다. 쓸 때만 폴더를 만들고 `.documents/.gitignore`(`*`)를 함께 둔다. 기본 폴더에서만 하루 지난 그림을 지운다. --out-dir에서는 아무것도 지우지 않는다.
+쓰는 곳: --out-dir, 없으면 작업 폴더의 `.clerk/pages/`다. 쓸 때만 폴더를 만들고 `.clerk/.gitignore`(`*`)를 함께 둔다. 기본 폴더에서만 하루 지난 그림을 지운다. --out-dir에서는 아무것도 지우지 않는다.
 기본 폴더는 작업 폴더 안이라 Read가 권한 없이 연다. --out-dir이 작업 폴더 밖이면 Read가 권한을 물을 수 있다.
 
 종료 코드:
@@ -239,7 +239,7 @@ OCR 모델은 설치하지 않는다. 처음 `read --ocr`을 쓸 때 kordoc이 �
 
 
 def _build_parser():
-    parser = argparse.ArgumentParser(prog="documents", description=_TOP_HELP, formatter_class=_formatter)
+    parser = argparse.ArgumentParser(prog="clerk", description=_TOP_HELP, formatter_class=_formatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="명령")
 
     search = commands.add_parser("search", help="파일 또는 폴더를 형식 구분 없이 찾는다", description=_SEARCH_HELP, formatter_class=_formatter)
@@ -283,7 +283,7 @@ def _print_json(document):
 
 
 def _run_search(args):
-    from documents import search
+    from clerk import search
 
     query = search.Query(args.query, tuple(args.ands), args.regex, args.snippets, args.context)
     if args.coverage_only:
@@ -295,14 +295,14 @@ def _run_search(args):
 
 
 def _run_text(args):
-    from documents import scan
+    from clerk import scan
 
     scan.stream_text(args.paths, args.glob, sys.stdout, sys.stderr)
     return EXIT_OK
 
 
 def _run_read(args):
-    from documents import reading
+    from clerk import reading
 
     result = reading.read(args.file, pages=args.pages, no_tables=args.no_tables, ocr=args.ocr, offset=args.offset, max_chars=args.max_chars)
     sys.stdout.write(json.dumps(result.header, ensure_ascii=False) + "\n" + result.text)
@@ -311,14 +311,14 @@ def _run_read(args):
 
 
 def _run_image(args):
-    from documents import images
+    from clerk import images
 
     _print_json(images.make_images(args.file, pages=args.pages, out_dir=args.out_dir, crop=args.crop))
     return EXIT_OK
 
 
 def _run_doctor(args):
-    from documents import health
+    from clerk import health
 
     try:
         _print_json(health.run(fix=args.fix))
@@ -332,7 +332,7 @@ _COMMANDS = {"search": _run_search, "text": _run_text, "read": _run_read, "image
 
 
 def _failure_classes():
-    from documents import reading, scan, search
+    from clerk import reading, scan, search
 
     return {
         "usage": (scan.MissingPath, search.UsageError, reading.UsageProblem),

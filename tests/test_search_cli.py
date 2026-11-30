@@ -351,7 +351,7 @@ def test_symlinks_in_a_tree(cli, tmp_path):
 
 
 def test_hidden_files_are_skipped_unless_named(cli, tmp_path):
-    hwpx(tmp_path / ".documents" / "x.hwpx", "찾는말 " + LONG)
+    hwpx(tmp_path / ".clerk" / "x.hwpx", "찾는말 " + LONG)
     hwpx(tmp_path / ".숨김.hwpx", "찾는말 " + LONG)
     assert cli("search", "찾는말", tmp_path).json["summary"]["files_scanned"] == 0
     assert cli("search", "찾는말", tmp_path / ".숨김.hwpx").json["summary"]["documents_hit"] == 1

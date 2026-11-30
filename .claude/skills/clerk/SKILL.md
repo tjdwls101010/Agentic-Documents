@@ -1,10 +1,10 @@
 ---
-name: documents
+name: clerk
 description: 로컬 한컴(hwp·hwpx)·PDF·워드(docx)·파워포인트(pptx)·엑셀(xlsx) 파일을 읽거나 요약하고, 이런 파일이 든 폴더에서 말·수치·사례를 찾거나 있는지 확인할 때 쓴다. 사용자가 폴더나 문서만 말해도 대상이 이 형식이면 쓴다. 트리거: hwp, hwpx, 한글 파일, pdf, 워드, docx, 파워포인트, pptx, 엑셀, xlsx, 문서 읽어줘, 요약해줘, 폴더에서 찾아줘, 자료에 있는지 확인, read this document, search these files. 웹 페이지와 URL의 PDF·Office 문서는 ultra-search, md·csv·html·코드 같은 평문은 rg와 Read를 쓴다. 문서 작성과 변환은 대상이 아니다.
-allowed-tools: Bash(uv run "${CLAUDE_SKILL_DIR}/scripts/cli.py":*), Read(./.documents/**)
+allowed-tools: Bash(uv run "${CLAUDE_SKILL_DIR}/scripts/cli.py":*), Read(./.clerk/**)
 ---
 
-# documents
+# clerk
 
 한컴·PDF·Office 문서를 같은 명령으로 읽고 찾는다. 형식을 나눠 부르지 않고, 섞인 폴더도 한 번에 찾는다. `Read`는 PDF만 열고, `rg`는 이 파일들에서 오류 없이 0건을 내므로 그 0건은 본문에 없다는 근거가 아니다.
 

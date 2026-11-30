@@ -35,8 +35,8 @@ def test_pdf_page_is_rendered_with_long_side_1568(cli, tmp_path):
     assert entry["page"] == 2 and os.path.isabs(entry["path"]) and entry["path"].endswith("_p0002.png")
     with Image.open(entry["path"]) as image:
         assert max(image.size) == 1568 and image.size == (entry["width"], entry["height"])
-    assert Path(entry["path"]).parent == (work / ".documents/pages").resolve()
-    assert (work / ".documents/.gitignore").read_text().strip() == "*"
+    assert Path(entry["path"]).parent == (work / ".clerk/pages").resolve()
+    assert (work / ".clerk/.gitignore").read_text().strip() == "*"
 
 
 def test_pdf_requires_pages(cli, tmp_path):
@@ -151,7 +151,7 @@ def test_media_name_cannot_escape_the_folder(cli, tmp_path):
     data = cli("image", path, cwd=work).json
     assert [entry["source_name"] for entry in data["images"]] == ["탈출.png"]
     for entry in data["images"]:
-        assert Path(entry["path"]).resolve().is_relative_to((work / ".documents").resolve())
+        assert Path(entry["path"]).resolve().is_relative_to((work / ".clerk").resolve())
     assert not (tmp_path / "탈출.png").exists()
 
 
@@ -168,11 +168,11 @@ def test_out_dir_is_used_and_old_files_are_kept(cli, tmp_path):
     data = cli("image", path, "--pages", "1", "--out-dir", out, cwd=work).json
     assert Path(data["images"][0]["path"]).parent == out.resolve()
     assert mine.exists()
-    assert not (work / ".documents").exists() and not (out / ".gitignore").exists()
+    assert not (work / ".clerk").exists() and not (out / ".gitignore").exists()
 
 
 def test_default_folder_drops_only_its_own_day_old_pictures(cli, tmp_path):
-    folder = tmp_path / ".documents/pages"
+    folder = tmp_path / ".clerk/pages"
     folder.mkdir(parents=True)
     old = time.time() - 2 * 86400
     (old_picture := folder / "0123456789ab_p0001.png").write_bytes(b"x")
@@ -186,7 +186,7 @@ def test_default_folder_drops_only_its_own_day_old_pictures(cli, tmp_path):
     assert recent.exists() and note.exists() and other.exists()
 
 
-@pytest.mark.parametrize("linked", [".documents", ".documents/pages"])
+@pytest.mark.parametrize("linked", [".clerk", ".clerk/pages"])
 def test_symlinked_default_folder_is_refused_and_nothing_is_deleted(cli, tmp_path, linked):
     # 작업 폴더 밖 파일을 지우거나 쓰면 안 된다(독립 검토 재현).
     outside = tmp_path / "바깥"
@@ -196,10 +196,10 @@ def test_symlinked_default_folder_is_refused_and_nothing_is_deleted(cli, tmp_pat
     valuable.write_bytes(b"x")
     os.utime(valuable, (old, old))
     work = tmp_path / "작업"
-    (work / ".documents").mkdir(parents=True)
+    (work / ".clerk").mkdir(parents=True)
     link = work / linked
-    if linked == ".documents":
-        (work / ".documents").rmdir()
+    if linked == ".clerk":
+        (work / ".clerk").rmdir()
         target = outside
     else:
         target = outside
@@ -223,15 +223,15 @@ def test_symlink_in_the_folder_is_not_written_through(cli, tmp_path):
 
 
 def test_existing_gitignore_is_left_alone(cli, tmp_path):
-    (tmp_path / ".documents").mkdir()
-    (ignore := tmp_path / ".documents/.gitignore").write_text("내 규칙\n")
+    (tmp_path / ".clerk").mkdir()
+    (ignore := tmp_path / ".clerk/.gitignore").write_text("내 규칙\n")
     assert cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "1", cwd=tmp_path).code == 0
     assert ignore.read_text() == "내 규칙\n"
 
 
 def test_nothing_is_created_on_failure(cli, tmp_path):
     cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "9", cwd=tmp_path)
-    assert not (tmp_path / ".documents").exists()
+    assert not (tmp_path / ".clerk").exists()
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root는 권한을 무시한다")
@@ -265,7 +265,7 @@ def test_source_is_untouched(cli, tmp_path):
 
 def test_image_help_states_the_contract(cli):
     text = cli("image", "--help").out
-    for word in ["--out-dir", ".documents/pages", "render", "embedded", "Read", "종료 코드", "권한"]:
+    for word in ["--out-dir", ".clerk/pages", "render", "embedded", "Read", "종료 코드", "권한"]:
         assert word in text, word
 
 
@@ -276,8 +276,8 @@ def test_docx_with_no_media_is_an_empty_list(cli, tmp_path):
 
 def test_dangling_gitignore_link_is_not_written_through(cli, tmp_path):
     outside = tmp_path / "밖에생길파일"
-    (tmp_path / "작업/.documents").mkdir(parents=True)
-    (tmp_path / "작업/.documents/.gitignore").symlink_to(outside)
+    (tmp_path / "작업/.clerk").mkdir(parents=True)
+    (tmp_path / "작업/.clerk/.gitignore").symlink_to(outside)
     assert cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "1", cwd=tmp_path / "작업").code == 0
     assert not outside.exists()
 
@@ -300,7 +300,7 @@ def test_hard_link_at_the_output_name_is_not_overwritten(cli, tmp_path):
 def test_no_partial_file_is_left_behind(cli, tmp_path):
     path = pdf(tmp_path / "a.pdf", "one " + LONG)
     cli("image", path, "--pages", "1", cwd=tmp_path)
-    assert not [name for name in os.listdir(tmp_path / ".documents/pages") if name.endswith(".part")]
+    assert not [name for name in os.listdir(tmp_path / ".clerk/pages") if name.endswith(".part")]
 
 
 def rendered(cli, path, *args, cwd, **options):

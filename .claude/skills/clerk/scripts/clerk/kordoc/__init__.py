@@ -89,7 +89,7 @@ def parse(path, options: dict, *, timeout: float = DEFAULT_TIMEOUT) -> Parsed:
     node = _usable_node()
     request = json.dumps({"id": 1, "cmd": "parse", "file": os.path.abspath(path), "options": options}, ensure_ascii=False)
     # 빈 임시 폴더를 작업 폴더로 삼아 kordoc의 부산물이 사용자 폴더에 남지 않게 한다.
-    with tempfile.TemporaryDirectory(prefix="documents-kordoc-") as folder:
+    with tempfile.TemporaryDirectory(prefix="clerk-kordoc-") as folder:
         try:
             completed = _communicate([node, str(_cli()), "parse-worker", "--protocol", str(PROTOCOL)], input_text=request + '\n{"cmd":"quit"}\n', timeout=timeout, cwd=folder)
         except OSError as error:

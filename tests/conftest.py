@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-CLI = Path(__file__).resolve().parent.parent / ".claude/skills/documents/scripts/cli.py"
+CLI = Path(__file__).resolve().parent.parent / ".claude/skills/clerk/scripts/cli.py"
 
 
 class Run:

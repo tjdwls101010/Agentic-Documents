@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CLI = ROOT / ".claude/skills/documents/scripts/cli.py"
+CLI = ROOT / ".claude/skills/clerk/scripts/cli.py"
 SEED = 20261104
 RECALL_GATE = 99.98
 _WHITESPACE = re.compile(r"\s+")

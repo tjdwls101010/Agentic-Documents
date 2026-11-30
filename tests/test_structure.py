@@ -3,8 +3,8 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPTS = ROOT / ".claude/skills/documents/scripts"
-PACKAGE = SCRIPTS / "documents"
+SCRIPTS = ROOT / ".claude/skills/clerk/scripts"
+PACKAGE = SCRIPTS / "clerk"
 
 UNITS = {"hancom", "pdf", "ooxml", "rhwp", "kordoc", "extract", "scan", "search", "reading", "images", "health", "normalize"}
 
@@ -41,12 +41,12 @@ def imports_in(source: str, package_parts=(), package: Path = PACKAGE):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 parts = alias.name.split(".")
-                if parts[0] == "documents":
+                if parts[0] == "clerk":
                     yield tuple(parts[1:])
         elif isinstance(node, ast.ImportFrom):
             base = list(package_parts)[: len(package_parts) - node.level + 1] if node.level else []
             parts = base + (node.module.split(".") if node.module else [])
-            if not parts or parts[0] != "documents":
+            if not parts or parts[0] != "clerk":
                 continue
             inner = tuple(parts[1:])
             for alias in node.names:
@@ -66,7 +66,7 @@ def python_files():
 
 def test_top_level_names_are_fixed():
     names = {p.name for p in SCRIPTS.iterdir() if p.name != "__pycache__"}
-    assert names == {"cli.py", "documents"}
+    assert names == {"cli.py", "clerk"}
 
 
 def test_units_exist():
@@ -98,7 +98,7 @@ def test_nothing_reaches_past_a_unit_interface():
                 assert len(target) == 1, f"{path}: {target}"
     for path in Path(__file__).parent.rglob("*.py"):
         for target in imports_in(path.read_text(encoding="utf-8")):
-            assert len(target) <= 1, f"{path}: documents.{'.'.join(target)}"
+            assert len(target) <= 1, f"{path}: clerk.{'.'.join(target)}"
 
 
 def test_nothing_edits_sys_path():
@@ -125,17 +125,17 @@ def test_cli_has_no_heavy_import_at_module_level():
     for node in tree.body:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
-            assert not any(n.split(".")[0] == "documents" for n in names)
+            assert not any(n.split(".")[0] == "clerk" for n in names)
 
 
 def test_the_checker_sees_every_import_form(tmp_path):
     # 하위 모듈이 생겼을 때를 대비한 검사기의 시험이다. 가짜 패키지에 비추어 모양을 판별한다.
-    package = tmp_path / "documents"
+    package = tmp_path / "clerk"
     (package / "hancom").mkdir(parents=True)
     (package / "hancom" / "probe.py").write_text("", encoding="utf-8")
     seen = lambda source: list(imports_in(source, package=package))  # noqa: E731
-    assert seen("from documents.hancom import probe") == [("hancom", "probe")]
-    assert seen("from documents.hancom.probe import x") == [("hancom", "probe")]
-    assert seen("import documents.hancom.probe") == [("hancom", "probe")]
-    assert seen("from documents import hancom") == [("hancom",)]
-    assert seen("from documents.hancom import hwp_text") == [("hancom",)]
+    assert seen("from clerk.hancom import probe") == [("hancom", "probe")]
+    assert seen("from clerk.hancom.probe import x") == [("hancom", "probe")]
+    assert seen("import clerk.hancom.probe") == [("hancom", "probe")]
+    assert seen("from clerk import hancom") == [("hancom",)]
+    assert seen("from clerk.hancom import hwp_text") == [("hancom",)]

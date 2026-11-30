@@ -1,4 +1,4 @@
-"""image: 쪽 그림과 내장 그림을 PNG로 만든다. `.documents` 관리."""
+"""image: 쪽 그림과 내장 그림을 PNG로 만든다. `.clerk` 관리."""
 import contextlib
 import hashlib
 import io
@@ -29,11 +29,11 @@ _OWN_PICTURE = re.compile(r"[0-9a-f]{12}_.+\.(?:png|jpg|gif|webp)")
 
 
 def _prepare_default_folder() -> Path:
-    base = Path.cwd() / ".documents"
+    base = Path.cwd() / ".clerk"
     folder = base / "pages"
     if base.is_symlink() or folder.is_symlink():
         # 링크를 따라가면 작업 폴더 밖에 쓰고 밖의 파일을 지우게 된다.
-        raise Unreadable("io", "작업 폴더의 .documents가 심링크라 쓰지 않는다. `--out-dir`로 쓸 곳을 준다")
+        raise Unreadable("io", "작업 폴더의 .clerk가 심링크라 쓰지 않는다. `--out-dir`로 쓸 곳을 준다")
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as error:
@@ -165,7 +165,7 @@ def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) ->
                 scale = _RHWP_SCALE
                 if crop:
                     scale = min(_RHWP_SCALE_LIMIT, _RHWP_SCALE / max(crop[2] - crop[0], crop[3] - crop[1]))
-                with tempfile.TemporaryDirectory(prefix="documents-page-") as folder_raw, _replacing(target) as partial:
+                with tempfile.TemporaryDirectory(prefix="clerk-page-") as folder_raw, _replacing(target) as partial:
                     raw = os.path.join(folder_raw, "raw.png")
                     rhwp.render_page(path, binary, page, raw, scale)
                     _shape_rendered(raw, partial, crop)

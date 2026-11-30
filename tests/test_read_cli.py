@@ -424,7 +424,7 @@ def alive(pid):
 
 
 def test_hanging_kordoc_is_killed_with_descendants(tmp_path, home, node_path, fake_kordoc):
-    from documents import kordoc
+    from clerk import kordoc
 
     pidfile = tmp_path / "pid"
     environment = {**os.environ, "HOME": str(home), "PATH": f"{node_path}:/usr/bin:/bin", "FAKE_KORDOC_MODE": "hang", "FAKE_KORDOC_PIDFILE": str(pidfile)}
@@ -451,7 +451,7 @@ def test_hanging_kordoc_is_killed_with_descendants(tmp_path, home, node_path, fa
 
 
 def test_hanging_rhwp_is_killed_with_descendants(tmp_path):
-    from documents import rhwp
+    from clerk import rhwp
 
     script = tmp_path / "rhwp"
     pidfile = tmp_path / "pids"
