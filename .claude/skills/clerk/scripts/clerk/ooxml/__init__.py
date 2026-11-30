@@ -309,6 +309,7 @@ def read_member(path, name: str, limit: int) -> bytes | None:
 
 _PERCENT = re.compile(r"%\s*(?:_.)?\s*$")
 _DECIMALS = re.compile(r"\.(0+)")
+_ZERO_PADDED = re.compile(r"(0{2,})(?:\.0+)?")
 
 
 def _plain_number(value) -> str:
@@ -331,7 +332,7 @@ def _raw_text(value) -> str:
 
 def _display_text(value, number_format: str) -> str:
     """Restore the value the file shows. Saving turns format IDs into custom numbers, so the format string decides."""
-    # Seongjin: only dates, percentages and thousands separators are restored; currency symbols and conditional formats stay raw. Extend it when a real case appears where searching the displayed value misses.
+    # Seongjin: only dates, percentages, thousands separators and zero-padded codes (`0000`) are restored; currency symbols and conditional formats stay raw. Extend it when a real case appears where searching the displayed value misses.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return _raw_text(value)
     section = (number_format or "").split(";")[0]
@@ -341,6 +342,13 @@ def _display_text(value, number_format: str) -> str:
         return f"{value * 100:.{places}f}%"
     if "#,##0" in section:
         return f"{value:,.{places}f}"
+    padded = _ZERO_PADDED.fullmatch(section.strip())
+    if padded:
+        # A code column such as `0000` shows 7 as 0007; searching the shown code must find it.
+        digits = f"{abs(value):.{places}f}"
+        whole, dot, fraction = digits.partition(".")
+        sign = "-" if value < 0 and float(digits) != 0 else ""
+        return sign + whole.zfill(len(padded.group(1))) + dot + fraction
     return _plain_number(value)
 
 
