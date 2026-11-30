@@ -164,7 +164,7 @@ def _heuristic_warnings(markdown_by_page: dict, images_by_page: dict, multi_colu
     warnings = []
     if empty_pages:
         warnings.append(_warning("empty_cells_with_images", empty_pages, "the page has images and a table with empty cells. The values may be images; look with `image`"))
-    covered = sorted(page for page in covered_pages if page in markdown_by_page and page not in empty_pages)
+    covered = sorted(page for page in covered_pages if page not in empty_pages)  # includes pages the reader dropped: their pictures are still there
     if covered:
         warnings.append(_warning("images_not_in_text", covered, "images cover at least 10% of these pages; tables, charts or text inside them may be missing from the text. Look with `image`"))
     if layout_pages:
@@ -232,14 +232,14 @@ def _check_pages(pages, count: int) -> None:
         raise UsageProblem(f"--pages is out of range: {beyond[0]}. This document's page count is {count}")
 
 
-def _blank_pdf_pages(path: str, ocr: bool):
-    """Pages whose absence loses nothing: no text layer, and, when OCR was asked for, no picture to recognise either. A dropped picture page is still flagged by images_not_in_text or NEEDS_OCR."""
+def _blank_pdf_pages(path: str, named=frozenset()):
+    """Pages whose absence needs no pages_missing: no text character and no picture, or (named) a page another warning already names."""
 
     def blank(pages) -> set:
         try:
-            return pdf.blank_pages(path, sorted(pages), images_count=ocr)
-        except pdf.DocumentError:
-            return set()
+            return pdf.blank_pages(path, sorted(pages)) | (set(pages) & set(named))
+        except (pdf.DocumentError, OSError):  # cannot reopen it: only what another warning names is left out
+            return set(pages) & set(named)
 
     return blank
 
@@ -328,16 +328,18 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     raw_markdown = dict(parsed.pages)
     text, spans = _join_pages(markdown)
     try:
-        layouts = pdf.page_layouts(path, sorted(raw_markdown))
+        layouts = pdf.page_layouts(path, sorted(set(raw_markdown) | set(pages or range(1, count + 1))), columns=set(raw_markdown))  # pages the reader dropped too, images only
     except pdf.DocumentError as error:
         raise _unreadable(error.reason) from error
-    images = {page: {"images": layout.images, "image_area": layout.image_area} for page, layout in layouts.items() if layout.images}
+    images = {page: {"images": layout.images, "image_area": layout.image_area} for page, layout in layouts.items() if layout.images and page in raw_markdown}
     covered = {page for page, layout in layouts.items() if layout.image_cover >= _IMAGE_COVER_MIN}
-    multi_column = [page for page, layout in layouts.items() if layout.multi_column]
+    multi_column = [page for page, layout in layouts.items() if layout.multi_column and page in raw_markdown]
     warnings = _heuristic_warnings(raw_markdown, images, multi_column, covered)
     requested = list(pages) if pages else list(range(1, count + 1))
     warnings += _kordoc_warnings(parsed.warnings, requested)
-    warnings += _missing_pages(requested, raw_markdown, _blank_pdf_pages(path, ocr))
+    # Without --ocr, a dropped page that images_not_in_text or NEEDS_OCR already names is not listed again; with --ocr its text was the point.
+    named = set() if ocr else {page for warning in warnings if warning["code"] in ("images_not_in_text", "NEEDS_OCR") for page in warning["pages"]}
+    warnings += _missing_pages(requested, raw_markdown, _blank_pdf_pages(path, named))
     return _Assembled("pdf", count, "physical", text, spans, images, warnings, {})
 
 

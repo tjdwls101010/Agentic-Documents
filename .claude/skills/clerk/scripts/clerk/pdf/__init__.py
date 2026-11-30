@@ -113,6 +113,8 @@ def _is_multi_column(segments, width: float, height: float) -> bool:
 
 
 _UNION_LIMIT = 64
+# Images can sit inside nested form objects; the reported case was five levels deep. Deeper than any real document seen, so a page is not wrongly called blank.
+_FORM_DEPTH = 32
 
 
 def _union_area(boxes) -> float:
@@ -135,7 +137,7 @@ def _union_area(boxes) -> float:
     return area
 
 
-def _layout_of(page) -> PageLayout:
+def _layout_of(page, columns: bool = True) -> PageLayout:
     from pypdfium2 import raw
 
     width, height = page.get_size()
@@ -146,7 +148,7 @@ def _layout_of(page) -> PageLayout:
         page_right, page_top = min(media[2], crop[2]), min(media[3], crop[3])
     except Exception:  # no usable box: assume the page starts at the origin
         page_left, page_bottom, page_right, page_top = 0.0, 0.0, width, height
-    objects = list(page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=5))
+    objects = list(page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=_FORM_DEPTH))
     boxes = []
     for item in objects:
         try:
@@ -158,6 +160,8 @@ def _layout_of(page) -> PageLayout:
             boxes.append(clipped)
     page_area = (page_right - page_left) * (page_top - page_bottom)
     cover = min(1.0, _union_area(boxes) / page_area) if page_area > 0 else 0.0
+    if not columns:
+        return PageLayout(len(objects), round(cover, 2), False, cover)
     textpage = page.get_textpage()
     try:
         segments = [textpage.get_rect(index) for index in range(textpage.count_rects())]
@@ -166,10 +170,10 @@ def _layout_of(page) -> PageLayout:
     return PageLayout(len(objects), round(cover, 2), _is_multi_column(segments, width, height), cover)
 
 
-def blank_pages(path, pages, *, images_count: bool = True) -> set:
-    """Of the given page numbers (from 1), those with no text layer and, when images_count, no image objects either.
+def blank_pages(path, pages) -> set:
+    """Of the given page numbers (from 1), those with no text character and no image object: pages whose absence loses nothing that is read.
 
-    With images_count false a scanned page counts too: nothing it shows is in its text layer.
+    A page drawn only with vector shapes counts as blank here.
     """
     import pypdfium2
     from pypdfium2 import raw
@@ -178,14 +182,14 @@ def blank_pages(path, pages, *, images_count: bool = True) -> set:
     try:
         blank = set()
         for number in pages:
-            if sum(not c.isspace() for c in _page_text(document, number - 1)) >= IMAGE_ONLY_BELOW:
+            if _page_text(document, number - 1).strip():
                 continue
             try:
                 page = document[number - 1]
             except pypdfium2.PdfiumError:
                 continue
             try:
-                if not images_count or not any(True for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=5)):
+                if not any(True for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=_FORM_DEPTH)):
                     blank.add(number)
             finally:
                 page.close()
@@ -194,8 +198,11 @@ def blank_pages(path, pages, *, images_count: bool = True) -> set:
         document.close()
 
 
-def page_layouts(path, pages) -> dict:
-    """For each page number (from 1), give the image count, area fraction and whether it has columns. kordoc's image marks gather at the end of the page and cannot be used."""
+def page_layouts(path, pages, *, columns=None) -> dict:
+    """For each page number (from 1), give the image count, area fraction and whether it has columns. kordoc's image marks gather at the end of the page and cannot be used.
+
+    columns: the pages to check for columns (all when None); the others get images only, which is cheaper.
+    """
     import pypdfium2
 
     document = _open(path)
@@ -207,7 +214,7 @@ def page_layouts(path, pages) -> dict:
             except pypdfium2.PdfiumError:
                 continue
             try:
-                layouts[number] = _layout_of(page)
+                layouts[number] = _layout_of(page, columns is None or number in columns)
             finally:
                 page.close()
         return layouts
