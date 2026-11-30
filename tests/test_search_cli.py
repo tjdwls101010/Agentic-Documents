@@ -770,3 +770,14 @@ def test_ignore_case_marks_hwp_pages_with_the_same_rule(cli, tmp_path, fake_rhwp
     pages = json.dumps(["표지", "BASEL\nIII", "baseliii"])
     entry = cli("search", "basel iii", tmp_path, "-i", path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": pages}).json["results"][0]["files"][0]
     assert entry["exact"] == 2 and entry["pages"] == [2]
+
+
+
+def test_files_output_counts_separators_against_max_chars(cli, tmp_path):
+    hwpx(tmp_path / "a.hwpx", "찾는말 " + LONG)
+    hwpx(tmp_path / "b.hwpx", "찾는말 " + LONG)
+    whole = cli("search", "찾는말", tmp_path, "--output", "files").json["files"]
+    budget = sum(len(json.dumps(entry, ensure_ascii=False)) for entry in whole)
+    capped = cli("search", "찾는말", tmp_path, "--output", "files", "--max-chars", str(budget)).json
+    assert len(json.dumps(capped["files"], ensure_ascii=False)) <= budget or len(capped["files"]) == 1
+    assert capped["summary"]["next_offset"] == 1

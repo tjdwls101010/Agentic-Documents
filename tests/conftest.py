@@ -80,6 +80,9 @@ if mode == "garbage":
 if mode == "truncated":
     print(json.dumps({{"pageCount": 1, "pages": [], "truncated": True, "omittedCount": 1}}))
     sys.exit(0)
+if args[:1] == ["export-text"] and os.environ.get("FAKE_RHWP_TEXT_MODE") == "truncated":
+    print(json.dumps({{"pageCount": 1, "pages": [], "truncated": True, "omittedCount": 1}}))
+    sys.exit(0)
 if args[:1] == ["export-text"]:
     print("LAYOUT_OVERFLOW noise", file=sys.stderr)
     pages = json.loads(os.environ["FAKE_RHWP_PAGES"])

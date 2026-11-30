@@ -251,9 +251,9 @@ def _size(document: dict) -> int:
 def _fit(documents: list, max_chars: int) -> list:
     """Cut the results when they exceed the limit. At least one is always returned so continuing always makes progress."""
     picked = []
-    used = 0
+    used = 2  # the list's brackets
     for document in documents:
-        used += _size(document)
+        used += _size(document) + (2 if picked else 0)  # ", " between entries
         if picked and used > max_chars:
             break
         picked.append(document)

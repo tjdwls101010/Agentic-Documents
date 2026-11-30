@@ -110,7 +110,7 @@ The format is decided by content (an HWP named `.hwpx` is still read). Known non
 
 Output (one JSON document). --output picks how much comes back; whichever it is, the summary counts (files_scanned, documents_hit, exact_documents, spacing_only_documents, filename_only_documents, by_folder) and coverage are the same:
   documents (default): {summary, results, coverage} as below.
-  files: {summary, files, coverage}. files[] is {path, kind, exact, spacing_variants} for every file with a body hit, most exact matches first, then most spacing variants, then path; files hit only by name are counted in summary.filename_only_documents. --limit defaults to 500, --offset and next_offset step through this list, and --max-chars caps the JSON size of files (at least one entry is returned). No snippets and no hwp or hwpx pages are made, so --snippets and --context have no effect and it is cheaper.
+  files: {summary, files, coverage}. files[] is {path, kind, exact, spacing_variants} for every file with a body hit, most exact matches first, then most spacing variants, then path; a document group whose files match only by name, with no body hit, is counted in summary.filename_only_documents. --limit defaults to 500, --offset and next_offset step through this list, and --max-chars caps the JSON size of files (at least one entry is returned). No snippets and no hwp or hwpx pages are made, so --snippets and --context have no effect and it is cheaper.
   count: {summary, coverage}; returned is 0 and next_offset is null.
 summary: globs ({include, exclude} as applied), query, files_scanned, documents_hit, exact_documents, spacing_only_documents, filename_only_documents, seconds, by_folder (documents per folder directly under the root), returned, next_offset, notes.
 results[]: in rank order. document (name of the group of same-named files in one folder), filename_match (the name matched; listed even with 0 in the text), files, other_files (paths of files in the group that did not match), snippets.
@@ -258,7 +258,7 @@ def _build_parser():
     search.add_argument("--output", choices=("documents", "files", "count"), default="documents", help="how much to return (default documents): documents with snippets and pages, files (one line per file with a body hit, no snippets or pages), or count (summary and coverage only). The summary counts and coverage are the same in every mode")
     search.add_argument("-i", "--ignore-case", action="store_true", help="match regardless of case (re.IGNORECASE). A --regex is left as written")
     search.add_argument("--limit", type=_positive, default=None, help="entries per call (default 20 documents, or 500 files with --output files)")
-    search.add_argument("--offset", type=_non_negative, default=0, help="documents to skip (default 0). Pass next_offset as is")
+    search.add_argument("--offset", type=_non_negative, default=0, help="entries to skip: documents, or files with --output files (default 0). Pass next_offset as is")
     search.add_argument("--max-chars", type=_positive, default=20000, help="character limit for the results part (default 20000)")
     search.add_argument("--snippets", type=_non_negative, default=3, help="snippets per document (default 3)")
     search.add_argument("--context", type=_non_negative, default=40, help="characters before and after a snippet (default 40)")
