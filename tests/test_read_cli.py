@@ -782,3 +782,5 @@ def test_a_page_without_a_text_layer_left_out_of_a_plain_read_is_not_missing(cli
     env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[])}
     head = split(cli("read", scanned, "--pages", "1", path_prefix=node_path, env=env))[0]
     assert all(w["code"] != "pages_missing" for w in head["warnings"])
+    # the dropped picture page must still be named by a warning
+    assert [w["pages"] for w in head["warnings"] if w["code"] == "images_not_in_text"] == [[1]]

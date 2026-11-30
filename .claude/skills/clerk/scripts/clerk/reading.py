@@ -164,7 +164,7 @@ def _heuristic_warnings(markdown_by_page: dict, images_by_page: dict, multi_colu
     warnings = []
     if empty_pages:
         warnings.append(_warning("empty_cells_with_images", empty_pages, "the page has images and a table with empty cells. The values may be images; look with `image`"))
-    covered = sorted(page for page in covered_pages if page in markdown_by_page and page not in empty_pages)
+    covered = sorted(page for page in covered_pages if page not in empty_pages)  # includes pages the reader dropped: their pictures are still there
     if covered:
         warnings.append(_warning("images_not_in_text", covered, "images cover at least 10% of these pages; tables, charts or text inside them may be missing from the text. Look with `image`"))
     if layout_pages:
@@ -328,12 +328,12 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     raw_markdown = dict(parsed.pages)
     text, spans = _join_pages(markdown)
     try:
-        layouts = pdf.page_layouts(path, sorted(raw_markdown))
+        layouts = pdf.page_layouts(path, sorted(set(raw_markdown) | set(pages or range(1, count + 1))))  # pages the reader dropped too
     except pdf.DocumentError as error:
         raise _unreadable(error.reason) from error
     images = {page: {"images": layout.images, "image_area": layout.image_area} for page, layout in layouts.items() if layout.images}
     covered = {page for page, layout in layouts.items() if layout.image_cover >= _IMAGE_COVER_MIN}
-    multi_column = [page for page, layout in layouts.items() if layout.multi_column]
+    multi_column = [page for page, layout in layouts.items() if layout.multi_column and page in raw_markdown]
     warnings = _heuristic_warnings(raw_markdown, images, multi_column, covered)
     requested = list(pages) if pages else list(range(1, count + 1))
     warnings += _kordoc_warnings(parsed.warnings, requested)
