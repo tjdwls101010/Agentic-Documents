@@ -125,8 +125,9 @@ class _Walker:
         self.globs = globs
         self.aliases = {}  # (st_dev, st_ino) -> [Target]
         self.dangling = {}  # lstat identity -> [path], for entries that cannot be stat-ed
-        self.failed_folders = []
+        self.failed_folders = {}  # folder identity -> [path], for folders that cannot be listed
         self._listings = {}
+        self._ancestry = set()
 
     def file(self, path, root, relative, status):
         if not stat.S_ISREG(status.st_mode) or not _in_scope(relative, self.globs):
@@ -141,30 +142,36 @@ class _Walker:
                 self._listings[identity] = None
         return self._listings[identity]
 
-    def folder(self, path, root, relative, status, ancestry=frozenset()):
+    def folder(self, path, root, relative, status):
         identity = (status.st_dev, status.st_ino)
-        if identity in ancestry:
+        if identity in self._ancestry:
             return
         names = self._names(path, identity)
         if names is None:
-            self.failed_folders.append(path)
+            self.failed_folders.setdefault(identity, []).append(path)
             return
-        ancestry = ancestry | {identity}
-        for name in names:
-            if name.startswith("."):
-                continue
-            child = name if path == os.curdir else os.path.join(path, name)
-            child_relative = os.path.join(relative, name) if relative else name
-            try:
-                child_status = os.stat(child)  # follows symlinks; broken links fail here
-            except OSError:
-                if not _is_office_lock(name) and _in_scope(child_relative, self.globs):
-                    self._dangling(child)
-                continue
-            if stat.S_ISDIR(child_status.st_mode):
-                self.folder(child, root, child_relative, child_status, ancestry)
-            elif not _is_office_lock(name):
-                self.file(child, root, child_relative, child_status)
+        self._ancestry.add(identity)
+        try:
+            for name in names:
+                self._entry(path, root, relative, name)
+        finally:
+            self._ancestry.discard(identity)
+
+    def _entry(self, path, root, relative, name):
+        if name.startswith("."):
+            return
+        child = name if path == os.curdir else os.path.join(path, name)
+        child_relative = os.path.join(relative, name) if relative else name
+        try:
+            child_status = os.stat(child)  # follows symlinks; broken links fail here
+        except OSError:
+            if not _is_office_lock(name) and _in_scope(child_relative, self.globs):
+                self._dangling(child)
+            return
+        if stat.S_ISDIR(child_status.st_mode):
+            self.folder(child, root, child_relative, child_status)
+        elif not _is_office_lock(name):
+            self.file(child, root, child_relative, child_status)
 
     def _dangling(self, path):
         try:
@@ -175,17 +182,18 @@ class _Walker:
         self.dangling.setdefault(key, []).append(path)
 
     def discovery(self) -> Discovery:
-        found = Discovery(broken=list(dict.fromkeys(self.failed_folders)))
-        found.broken.extend(sorted(min(paths) for paths in self.dangling.values()))
+        found = Discovery(broken=sorted(min(paths) for paths in self.failed_folders.values()))
+        # An entry that failed to stat once but was reached under another path is not broken.
+        found.broken.extend(sorted(min(paths) for key, paths in self.dangling.items() if key not in self.aliases))
         picked = []
         for aliases in self.aliases.values():
-            ordered = sorted(aliases)  # by path, then root and relative, so ties do not depend on argument order
-            try:
-                picked.append(self._pick(ordered))
-            except OSError:
-                found.broken.append(ordered[0].path)
-        for is_target, target in sorted(picked, key=lambda item: item[1]):
-            if is_target:
+            kind, path_or_target = self._pick(sorted(aliases))  # by path, then root and relative, so ties do not depend on argument order
+            if kind == "broken":
+                found.broken.append(path_or_target)
+            else:
+                picked.append((kind, path_or_target))
+        for kind, target in sorted(picked, key=lambda item: item[1]):
+            if kind == "target":
                 found.targets.append(target)
             else:
                 key = _extension(os.path.basename(target.path)) or NO_EXTENSION
@@ -195,22 +203,29 @@ class _Walker:
 
     @staticmethod
     def _pick(aliases) -> tuple:
-        """(is_target, alias). A file is a target if any alias names it as one; it is reported under the smallest such alias.
+        """("target", alias), ("not_read", alias) or ("broken", path). A file is a target if any alias names it as one; it is reported under the smallest such alias.
 
-        The extension decides first; an unknown extension is decided by content, read once per file.
+        The extension decides first; an unknown extension is decided by content, read once per file. A read that fails moves on to the next alias.
         """
         sniffed = None
+        failed = None
         for alias in aliases:
             extension = _extension(os.path.basename(alias.path))
             if extension in extract_unit.DOCUMENT_EXTENSIONS:
-                return True, alias
+                return "target", alias
             if extension in NOT_TARGET_EXTENSIONS:
                 continue
             if sniffed is None:
-                sniffed = _looks_like_document(alias.path)
+                try:
+                    sniffed = _looks_like_document(alias.path)
+                except OSError:
+                    failed = failed or alias.path
+                    continue
             if sniffed:
-                return True, alias
-        return False, aliases[0]
+                return "target", alias
+        if failed and sniffed is None:
+            return "broken", failed
+        return "not_read", aliases[0]
 
 
 def discover(paths, globs=()) -> Discovery:

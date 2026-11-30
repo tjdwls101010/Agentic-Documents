@@ -99,7 +99,7 @@ A line break is a paragraph boundary and is not crossed. Only pdf line breaks ar
 Only text is seen. Text inside images is never found.
 
 Which files are read:
-Each PATH is a root; no PATH means the current folder. --glob is matched against a file's path relative to the root it was reached from (NFC, fnmatch, `*` also crosses `/`). A file reached from several roots or through symlinks is in scope if any of those paths is, is read once, and is reported under the smallest of its in-scope paths, so the order of PATHs does not matter.
+Each PATH is a root; no PATH means the current folder. --glob is matched against a file's path relative to the root it was reached from (NFC, fnmatch, `*` also crosses `/`). A file reached from several roots or through symlinks is in scope if any of those paths is, is read once, and is reported under the smallest in-scope path whose name makes it a target (a `.txt` link to a PDF does not hide the PDF's own name), so the order of PATHs does not matter. Include and exclude globs are evaluated on each of those root-relative paths.
 Hidden files and folders, and Office lock files (`~$name.docx` and the like), are skipped inside folders and not counted. A file given directly as a PATH is read even when hidden or a lock file; --glob still applies to it, matched against its name. Symlinks are followed, and a folder reached by several paths is walked under each of them.
 The format is decided by content (an HWP named `.hwpx` is still read). Known non-targets (zip, doc, images, plain text, etc.) are not opened.
 
@@ -135,7 +135,7 @@ For combinations `search` does not offer (another regex tool, two words on one l
 _TEXT_HELP = """Stream the extracted text. Use it to pipe into `rg` or `awk` for combinations `search` does not offer.
 
 Which files are read:
-Each PATH is a root; no PATH means the current folder. --glob is matched against a file's path relative to the root it was reached from (NFC, fnmatch, `*` also crosses `/`). A file reached from several roots or through symlinks is in scope if any of those paths is, is read once, and is reported under the smallest of its in-scope paths, so the order of PATHs does not matter.
+Each PATH is a root; no PATH means the current folder. --glob is matched against a file's path relative to the root it was reached from (NFC, fnmatch, `*` also crosses `/`). A file reached from several roots or through symlinks is in scope if any of those paths is, is read once, and is reported under the smallest in-scope path whose name makes it a target (a `.txt` link to a PDF does not hide the PDF's own name), so the order of PATHs does not matter. Include and exclude globs are evaluated on each of those root-relative paths.
 Hidden files and folders, and Office lock files (`~$name.docx` and the like), are skipped inside folders and not counted. A file given directly as a PATH is read even when hidden or a lock file; --glob still applies to it, matched against its name. Symlinks are followed, and a folder reached by several paths is walked under each of them.
 The format is decided by content (an HWP named `.hwpx` is still read). Known non-targets (zip, doc, images, plain text, etc.) are not opened.
 

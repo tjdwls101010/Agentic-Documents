@@ -271,3 +271,28 @@ def test_office_lock_files_are_skipped_in_folders_but_opened_when_named(tmp_path
     assert rels(found) == ["~$g.pdf", "보고.xlsx"]
     assert found.not_read == {} and found.broken == []
     assert rels(scan.discover([str(tmp_path / "~$a.xlsx")])) == ["~$a.xlsx"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+def test_an_unreadable_folder_reached_twice_is_reported_once(tmp_path):
+    touch(tmp_path / "z_real" / "k.pdf")
+    (tmp_path / "a_link").symlink_to(tmp_path / "z_real", target_is_directory=True)
+    (tmp_path / "z_real").chmod(0)
+    try:
+        found = scan.discover([str(tmp_path)])
+    finally:
+        (tmp_path / "z_real").chmod(0o755)
+    assert found.targets == [] and found.broken == [str(tmp_path / "a_link")]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+def test_a_failed_content_check_does_not_hide_a_document_name(tmp_path):
+    touch(tmp_path / "z.pdf")
+    (tmp_path / "0.txt").symlink_to(tmp_path / "z.pdf")
+    (tmp_path / "a.unknown").symlink_to(tmp_path / "z.pdf")
+    (tmp_path / "z.pdf").chmod(0)
+    try:
+        found = scan.discover([str(tmp_path)])
+    finally:
+        (tmp_path / "z.pdf").chmod(0o644)
+    assert rels(found) == ["z.pdf"] and found.broken == []
