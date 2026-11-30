@@ -23,6 +23,8 @@ NOT_TARGET_EXTENSIONS = frozenset(
     "py js ts sh c h cpp java go rs rb exe dmg".split()
 )
 NO_EXTENSION = "(none)"
+# Office writes `~$name` next to a file someone has open. It holds the owner's name, not the document.
+OFFICE_LOCK_EXTENSIONS = frozenset({"docx", "docm", "xlsx", "xlsm", "pptx", "pptm"})
 
 FILE_TIMEOUT = 60.0
 MAX_WORKERS = 8
@@ -72,11 +74,38 @@ def _extension(name: str) -> str:
     return os.path.splitext(name)[1][1:].lower()
 
 
-def _matches_glob(relative: str, glob: str | None) -> bool:
-    if glob is None:
-        return True
+class Globs(NamedTuple):
+    include: list
+    exclude: list
+
+
+def parse_globs(globs) -> Globs:
+    """Split `--glob` values: a leading `!` excludes, a leading `\\!` stands for a literal `!`, anything else includes."""
+    include, exclude = [], []
+    for glob in globs or ():
+        if glob.startswith("!"):
+            exclude.append(glob[1:])
+        elif glob.startswith("\\!"):
+            include.append(glob[1:])
+        else:
+            include.append(glob)
+    return Globs(include, exclude)
+
+
+def _nfc(text: str) -> str:
     # Paths on disk may be NFD, so both sides are made NFC.
-    return fnmatch.fnmatchcase(unicodedata.normalize("NFC", relative), unicodedata.normalize("NFC", glob))
+    return unicodedata.normalize("NFC", text)
+
+
+def _in_scope(relative: str, globs: Globs) -> bool:
+    name = _nfc(relative)
+    if globs.include and not any(fnmatch.fnmatchcase(name, _nfc(glob)) for glob in globs.include):
+        return False
+    return not any(fnmatch.fnmatchcase(name, _nfc(glob)) for glob in globs.exclude)
+
+
+def _is_office_lock(name: str) -> bool:
+    return name.startswith("~$") and _extension(name) in OFFICE_LOCK_EXTENSIONS
 
 
 def _is_target(path: str, extension: str) -> bool:
@@ -89,64 +118,68 @@ def _is_target(path: str, extension: str) -> bool:
 
 
 class _Walker:
-    def __init__(self, glob):
-        self.glob = glob
-        self.found = Discovery()
-        self.seen_folders = set()
-        self.seen_files = set()
+    """Collects every in-scope alias of each real file. Each root keeps its own folder set, so one root's walk cannot hide a folder from another."""
+
+    def __init__(self, globs: Globs):
+        self.globs = globs
+        self.aliases = {}  # (st_dev, st_ino) -> [Target]
+        self.broken = []
 
     def file(self, path, root, relative, status):
-        if not stat.S_ISREG(status.st_mode):
+        if not stat.S_ISREG(status.st_mode) or not _in_scope(relative, self.globs):
             return
-        if not _matches_glob(relative, self.glob):
-            return
-        identity = (status.st_dev, status.st_ino)
-        if identity in self.seen_files:
-            return
-        self.seen_files.add(identity)
-        name = os.path.basename(path)
-        extension = _extension(name)
-        try:
-            is_target = _is_target(path, extension)
-        except OSError:
-            self.found.broken.append(path)
-            return
-        if is_target:
-            self.found.targets.append(Target(path, root, relative))
-        else:
-            key = extension or NO_EXTENSION
-            self.found.not_read[key] += 1
-            self.found.not_read_paths.append((path, key))
+        self.aliases.setdefault((status.st_dev, status.st_ino), []).append(Target(path, root, relative))
 
-    def folder(self, path, root, relative, status):
+    def folder(self, path, root, relative, status, seen):
         identity = (status.st_dev, status.st_ino)
-        if identity in self.seen_folders:
+        if identity in seen:
             return
-        self.seen_folders.add(identity)
+        seen.add(identity)
         try:
             names = sorted(os.listdir(path))
         except OSError:
-            self.found.broken.append(path)
+            self.broken.append(path)
             return
         for name in names:
-            if name.startswith("."):
+            if name.startswith(".") or _is_office_lock(name):
                 continue
             child = name if path == os.curdir else os.path.join(path, name)
             child_relative = os.path.join(relative, name) if relative else name
             try:
                 child_status = os.stat(child)  # follows symlinks; broken links fail here
             except OSError:
-                self.found.broken.append(child)
+                self.broken.append(child)
                 continue
             if stat.S_ISDIR(child_status.st_mode):
-                self.folder(child, root, child_relative, child_status)
+                self.folder(child, root, child_relative, child_status, seen)
             else:
                 self.file(child, root, child_relative, child_status)
 
+    def discovery(self) -> Discovery:
+        found = Discovery(broken=list(dict.fromkeys(self.broken)))
+        # The smallest path among a file's in-scope aliases is reported, so the order of the arguments does not change the result.
+        for target in sorted(min(aliases, key=lambda alias: alias.path) for aliases in self.aliases.values()):
+            extension = _extension(os.path.basename(target.path))
+            try:
+                is_target = _is_target(target.path, extension)
+            except OSError:
+                found.broken.append(target.path)
+                continue
+            if is_target:
+                found.targets.append(target)
+            else:
+                key = extension or NO_EXTENSION
+                found.not_read[key] += 1
+                found.not_read_paths.append((target.path, key))
+        return found
 
-def discover(paths, glob: str | None = None) -> Discovery:
-    """Walk files and folders in sorted order. Arguments are opened even when hidden. A missing argument raises MissingPath."""
-    walker = _Walker(glob)
+
+def discover(paths, globs=()) -> Discovery:
+    """Walk files and folders in sorted order. Arguments are opened even when hidden. A missing argument raises MissingPath.
+
+    globs are `--glob` values (see parse_globs), matched against each file's path relative to the root it was reached from.
+    """
+    walker = _Walker(parse_globs(globs))
     roots = [os.path.normpath(path) for path in paths] or ["."]
     statuses = []
     for root in roots:
@@ -156,10 +189,10 @@ def discover(paths, glob: str | None = None) -> Discovery:
             raise MissingPath(root) from error
     for root, status in zip(roots, statuses):
         if stat.S_ISDIR(status.st_mode):
-            walker.folder(root, root, "", status)
+            walker.folder(root, root, "", status, set())
         else:
             walker.file(root, root, os.path.basename(root), status)
-    return walker.found
+    return walker.discovery()
 
 
 def document_key(path: str) -> tuple:
@@ -323,9 +356,9 @@ def _text_of(path: str, extracted) -> str:
     return "".join(lines)
 
 
-def stream_text(paths, glob, out, err) -> None:
+def stream_text(paths, globs, out, err) -> None:
     """Stream each file's extracted text in the order files finish, then write the coverage report as one line to err."""
-    discovery = discover(paths, glob)
+    discovery = discover(paths, globs)
     coverage = Coverage()
     coverage.add_discovery(discovery)
     with closing(map_documents(_text_of, [target.path for target in discovery.targets])) as results:

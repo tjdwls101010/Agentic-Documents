@@ -338,6 +338,32 @@ def test_nfd_path_and_glob(cli, tmp_path):
     assert os.path.exists(data["results"][0]["files"][0]["path"])
 
 
+def test_repeated_globs_widen_the_scope_and_the_summary_states_them(cli, tmp_path):
+    for month in ["2601", "2602", "2603"]:
+        hwpx(tmp_path / f"{month}_보도" / "a.hwpx", "찾는말 " + LONG)
+    data = cli("search", "찾는말", tmp_path, "--glob", "2601*", "--glob", "2602*", "--glob", "!*.pdf").json
+    assert data["summary"]["files_scanned"] == 2 and data["summary"]["documents_hit"] == 2
+    assert list(data["summary"])[0] == "globs"
+    assert data["summary"]["globs"] == {"include": ["2601*", "2602*"], "exclude": ["*.pdf"]}
+    assert cli("search", "찾는말", tmp_path).json["summary"]["globs"] == {"include": [], "exclude": []}
+
+
+def test_root_order_does_not_change_what_a_glob_selects(cli, tmp_path):
+    hwpx(tmp_path / "sub" / "two_pages.hwpx", "찾는말 " + LONG)
+    for roots in ([".", "sub"], ["sub", "."]):
+        data = cli("search", "찾는말", *roots, "--glob", "two*", cwd=tmp_path).json
+        assert data["summary"]["files_scanned"] == 1 and data["results"][0]["files"][0]["path"] == "sub/two_pages.hwpx", roots
+
+
+def test_lock_files_in_a_folder_are_not_reported(cli, tmp_path):
+    (tmp_path / "~$보고.xlsx").write_bytes(b"owner")
+    hwpx(tmp_path / "a.hwpx", "찾는말 " + LONG)
+    data = cli("search", "찾는말", tmp_path).json
+    assert data["summary"]["files_scanned"] == 1 and data["coverage"]["unreadable"]["count"] == 0
+    named = cli("search", "찾는말", tmp_path / "~$보고.xlsx").json
+    assert named["coverage"]["unreadable"]["items"][0]["reason"] == "not_a_document"
+
+
 def test_symlinks_in_a_tree(cli, tmp_path):
     root = tmp_path / "root"
     outside = tmp_path / "밖"
@@ -507,6 +533,18 @@ def test_text_glob(cli, tmp_path):
     hwpx(tmp_path / "가" / "a.hwpx", "첫째")
     hwpx(tmp_path / "나" / "b.hwpx", "둘째")
     assert [r[2] for r in parse_text(cli("text", ".", "--glob", "나/*", cwd=tmp_path).out)] == ["둘째"]
+
+
+def test_text_follows_the_same_scope_rules(cli, tmp_path):
+    hwpx(tmp_path / "2601" / "a.hwpx", "첫째")
+    hwpx(tmp_path / "2602" / "b.hwpx", "둘째")
+    hwpx(tmp_path / "2603" / "c.hwpx", "셋째")
+    (tmp_path / "2601" / "~$잠금.docx").write_bytes(b"owner")
+    result = cli("text", ".", "--glob", "2601/*", "--glob", "2602/*", cwd=tmp_path)
+    assert sorted(r[2] for r in parse_text(result.out)) == ["둘째", "첫째"]
+    assert '"unreadable": {"count": 0' in result.err
+    reordered = cli("text", "2602", ".", "--glob", "b*", cwd=tmp_path)
+    assert [r[2] for r in parse_text(reordered.out)] == ["둘째"]
 
 
 def test_text_into_a_closed_pipe_ends_quietly(tmp_path, home):

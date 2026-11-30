@@ -89,7 +89,7 @@ def test_glob_matches_nfc_relative_path_and_star_crosses_slash(tmp_path):
     touch(tmp_path / nfd / "깊이" / "보도.pdf")
     touch(tmp_path / "다른" / "보도.pdf")
     touch(tmp_path / nfd / "메모.txt")
-    found = scan.discover([str(tmp_path)], glob="공정위*")
+    found = scan.discover([str(tmp_path)], ["공정위*"])
     assert [unicodedata.normalize("NFC", rel) for rel in rels(found)] == ["공정위/깊이/보도.pdf"]
     assert found.not_read == {"txt": 1}
     # Output paths are as on disk.
@@ -180,3 +180,66 @@ def test_facts_from_extracted(tmp_path):
     assert facts.image_only_pages == [2] and facts.no_text is False
     short = b.write_pdf(tmp_path / "b.pdf", ["short"])
     assert scan.facts_of(str(short), extract.extract(short)).no_text is True
+
+
+# ---------- several roots and globs ----------
+def test_repeated_globs_are_a_union(tmp_path):
+    for name in ["2601_a.pdf", "2602_b.pdf", "2603_c.pdf"]:
+        touch(tmp_path / name)
+    assert rels(scan.discover([str(tmp_path)], ["2601*", "2602*"])) == ["2601_a.pdf", "2602_b.pdf"]
+
+
+def test_exclude_globs_and_a_literal_bang(tmp_path):
+    for name in ["26_a.pdf", "26_b.hwp", "25_c.pdf", "!note.pdf"]:
+        touch(tmp_path / name)
+    assert rels(scan.discover([str(tmp_path)], ["26*", "!*.pdf"])) == ["26_b.hwp"]
+    assert rels(scan.discover([str(tmp_path)], ["!*.pdf"])) == ["26_b.hwp"]
+    assert rels(scan.discover([str(tmp_path)], ["\\!*"])) == ["!note.pdf"]
+
+
+def test_parse_globs_splits_include_and_exclude():
+    assert scan.parse_globs(["a*", "!b*", "\\!c*"]) == scan.Globs(include=["a*", "!c*"], exclude=["b*"])
+    assert scan.parse_globs([]) == scan.Globs(include=[], exclude=[])
+
+
+@pytest.mark.parametrize("order", [0, 1])
+def test_root_order_does_not_change_the_scope(tmp_path, order):
+    touch(tmp_path / "sub" / "two_pages.pdf")
+    roots = [str(tmp_path), str(tmp_path / "sub")]
+    if order:
+        roots.reverse()
+    found = scan.discover(roots, ["two*"])
+    assert [t.path for t in found.targets] == [str(tmp_path / "sub" / "two_pages.pdf")]
+    assert found.targets[0].relative == "two_pages.pdf"
+
+
+@pytest.mark.parametrize("order", [0, 1])
+def test_the_reported_alias_is_the_smallest_path_whatever_the_order(tmp_path, order):
+    touch(tmp_path / "b_root" / "real.pdf")
+    (tmp_path / "a_root").mkdir()
+    (tmp_path / "a_root" / "link.pdf").symlink_to(tmp_path / "b_root" / "real.pdf")
+    roots = [str(tmp_path / "b_root"), str(tmp_path / "a_root")]
+    if order:
+        roots.reverse()
+    found = scan.discover(roots)
+    assert [t.path for t in found.targets] == [str(tmp_path / "a_root" / "link.pdf")]
+
+
+def test_an_alias_outside_the_globs_does_not_hide_one_inside(tmp_path):
+    # The first root reaches the file under a name the glob refuses; the second under one it accepts.
+    touch(tmp_path / "real" / "keep_me.pdf")
+    (tmp_path / "links").mkdir()
+    (tmp_path / "links" / "aaa.pdf").symlink_to(tmp_path / "real" / "keep_me.pdf")
+    found = scan.discover([str(tmp_path / "links"), str(tmp_path / "real")], ["keep*"])
+    assert [t.path for t in found.targets] == [str(tmp_path / "real" / "keep_me.pdf")]
+
+
+def test_office_lock_files_are_skipped_in_folders_but_opened_when_named(tmp_path):
+    for name in ["~$a.xlsx", "~$b.docx", "~$c.pptm", "~$d.XLSM", "~$e.docm", "~$f.pptx"]:
+        touch(tmp_path / name, b"owner")
+    touch(tmp_path / "~$g.pdf")
+    touch(tmp_path / "보고.xlsx", b"PK\x03\x04rest")
+    found = scan.discover([str(tmp_path)])
+    assert rels(found) == ["~$g.pdf", "보고.xlsx"]
+    assert found.not_read == {} and found.broken == []
+    assert rels(scan.discover([str(tmp_path / "~$a.xlsx")])) == ["~$a.xlsx"]
