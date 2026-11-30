@@ -35,7 +35,7 @@ class ToolError(Exception):
 
 
 def installed_path() -> Path:
-    return Path.home() / ".cache/documents/bin/rhwp"
+    return Path.home() / ".cache/clerk/bin/rhwp"
 
 
 def _run(arguments, *, timeout: float) -> subprocess.CompletedProcess:
@@ -168,32 +168,39 @@ def status() -> dict:
 
 
 def install() -> None:
-    """Download the pinned version, check its hash and put it at ~/.cache/documents/bin/rhwp."""
+    """Download the pinned version, check its hash and put it at ~/.cache/clerk/bin/rhwp."""
     archive = _ARCHIVES.get((platform.system(), platform.machine()))
     if archive is None:
         raise ToolError(f"no rhwp release for this platform: {platform.system()} {platform.machine()}")
     name, expected = archive
     target = installed_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
-        downloaded = os.path.join(folder, name)
-        request = urllib.request.Request(_RELEASE.format(version=VERSION, name=name), headers={"User-Agent": "clerk-skill"})
-        try:
-            with urllib.request.urlopen(request, timeout=_DOWNLOAD_TIMEOUT) as response, open(downloaded, "wb") as stream:
-                shutil.copyfileobj(response, stream)
-        except OSError as error:
-            raise ToolError(f"could not download rhwp: {error}") from error
-        digest = hashlib.sha256()
-        with open(downloaded, "rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != expected:
-            raise ToolError("the downloaded rhwp has a different hash")
-        temporary = target.with_name(target.name + ".part")
-        with open(temporary, "wb") as output:
-            _copy_binary(downloaded, output)
-        temporary.chmod(0o755)
-        os.replace(temporary, target)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
+            downloaded = os.path.join(folder, name)
+            _download(_RELEASE.format(version=VERSION, name=name), downloaded)
+            digest = hashlib.sha256()
+            with open(downloaded, "rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != expected:
+                raise ToolError("the downloaded rhwp has a different hash")
+            temporary = target.with_name(target.name + ".part")
+            with open(temporary, "wb") as output:
+                _copy_binary(downloaded, output)
+            temporary.chmod(0o755)
+            os.replace(temporary, target)
+    except OSError as error:  # the folder, the temporary folder or the file cannot be written
+        raise ToolError(f"cannot install rhwp to {target}: {error}") from error
+
+
+def _download(url: str, destination: str) -> None:
+    request = urllib.request.Request(url, headers={"User-Agent": "clerk-skill"})
+    try:
+        with urllib.request.urlopen(request, timeout=_DOWNLOAD_TIMEOUT) as response, open(destination, "wb") as stream:
+            shutil.copyfileobj(response, stream)
+    except OSError as error:
+        raise ToolError(f"could not download rhwp: {error}") from error
 
 
 def _copy_binary(archive_path: str, output) -> None:

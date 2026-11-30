@@ -139,7 +139,8 @@ def test_fix_recovers_an_empty_environment(tmp_path):
     fixed = real("doctor", "--fix", env=env_no_rhwp, timeout=300)
     assert fixed.returncode == 0, fixed.stderr
     data = json.loads(fixed.stdout)
-    assert data["fixed"] == ["rhwp"] and data["rhwp"]["path"] == str(home / ".cache/documents/bin/rhwp")
+    assert data["fixed"] == ["rhwp"] and data["rhwp"]["path"] == str(home / ".cache/clerk/bin/rhwp")
+    assert data["cache_dir"] == str(home / ".cache/clerk") and (home / ".cache/clerk/README.txt").exists()
     assert data["rhwp"]["ok"]
     head, body = split(real("read", FIXTURES / "equation_real.hwp", "--pages", "1", env=env_no_rhwp))
     assert body.startswith("[p.1]\n")
