@@ -4,6 +4,7 @@ import hashlib
 import io
 import os
 import re
+import secrets
 import tempfile
 import time
 import warnings
@@ -26,6 +27,9 @@ _DOCTOR_HINT = "Install it or check its state with `doctor --fix`"
 _BAD_NAME = re.compile(r'[/\\\x00-\x1f]')
 # Names of the images this skill makes. Even in the default folder only these are deleted.
 _OWN_PICTURE = re.compile(r"[0-9a-f]{12}_.+\.(?:png|jpg|gif|webp)")
+# A call killed mid-write (SIGTERM, SIGKILL) leaves its hidden temporary file; no later call reuses the name.
+_OWN_PARTIAL = re.compile(r"\.[0-9a-f]{12}_.+\.part")
+_NAME_TRIES = 20
 
 
 def _prepare_default_folder() -> Path:
@@ -55,7 +59,7 @@ def _drop_old_pictures(folder: Path) -> None:
         return
     for entry in entries:
         try:
-            if _OWN_PICTURE.fullmatch(entry.name) and entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < limit:
+            if (_OWN_PICTURE.fullmatch(entry.name) or _OWN_PARTIAL.fullmatch(entry.name)) and entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < limit:
                 os.unlink(entry.path)
         except OSError:
             continue
@@ -66,26 +70,42 @@ def _prefix(path: str) -> str:
     return hashlib.sha256(f"{os.path.abspath(path)}\0{status.st_mtime_ns}".encode("utf-8", "surrogateescape")).hexdigest()[:12]
 
 
-def _already_made(target: Path) -> bool:
-    """Was this page of this file already drawn? A symlink in its place is removed so it is not written through."""
-    if target.is_symlink():
-        target.unlink()
-        return False
-    return target.exists() and target.stat().st_size > 0
+def _unique() -> str:
+    # Each call writes its own file: two sessions drawing the same page at once must not share a name. A render takes 0.1-0.7s, so nothing is reused.
+    return secrets.token_hex(3)
+
+
+def _claim(folder: Path, make_name) -> Path:
+    """Create an empty file under a fresh name, never one that exists, so no other call's file is overwritten. It gets the usual mode (0666 less the umask)."""
+    for _ in range(_NAME_TRIES):
+        target = folder / make_name()
+        try:
+            os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+        except FileExistsError:
+            continue
+        return target
+    raise FileExistsError(f"no free name in {folder}")
 
 
 @contextlib.contextmanager
-def _replacing(target: Path):
-    """Write to a temporary file and swap it in at the end. An interruption leaves no truncated image, and a link in its place is not written through."""
-    partial = target.with_name(target.name + ".part")
-    if os.path.lexists(partial):
-        partial.unlink()
+def _new_file(folder: Path, make_name):
+    """Yield (target, partial): write to partial, a hidden temporary file of this call's own, and it is swapped into target at the end. An interruption leaves neither a truncated image nor an empty placeholder."""
+    target = _claim(folder, make_name)
+    finished = False
+    partial = None
     try:
-        yield partial
+        handle, name = tempfile.mkstemp(dir=folder, prefix=f".{target.stem}.", suffix=".part")
+        os.close(handle)
+        partial = Path(name)
+        os.chmod(partial, target.stat().st_mode & 0o777)  # mkstemp makes 0600; keep the mode the result would have had
+        yield target, partial
         os.replace(partial, target)
+        finished = True
     finally:
-        if os.path.lexists(partial):
+        if partial is not None and os.path.lexists(partial):
             partial.unlink()
+        if not finished and os.path.lexists(target):
+            target.unlink()
 
 
 def _size_of(path: Path) -> tuple:
@@ -103,9 +123,9 @@ def _check_pages(pages, count: int) -> None:
 
 def _page_name(prefix: str, page: int, crop) -> str:
     if crop is None:
-        return f"{prefix}_p{page:04}.png"
+        return f"{prefix}_p{page:04}_{_unique()}.png"
     mark = hashlib.sha256(repr(crop).encode()).hexdigest()[:8]
-    return f"{prefix}_p{page:04}_c{mark}.png"
+    return f"{prefix}_p{page:04}_c{mark}_{_unique()}.png"
 
 
 def _shape_rendered(raw_path, target, crop) -> None:
@@ -132,12 +152,8 @@ def _render_pdf(path: str, pages, folder_of, prefix: str, crop) -> dict:
         folder = folder_of()
         images = []
         for page in pages:
-            target = folder / _page_name(prefix, page, crop)
-            if _already_made(target):
-                width, height = _size_of(target)
-            else:
-                with _replacing(target) as partial:
-                    width, height = pdf.render_page(path, page, partial, _LONG_SIDE, crop)
+            with _new_file(folder, lambda: _page_name(prefix, page, crop)) as (target, partial):
+                width, height = pdf.render_page(path, page, partial, _LONG_SIDE, crop)
             images.append({"page": page, "path": str(target.resolve()), "width": width, "height": height, "source_name": None})
     except pdf.DocumentError as error:
         raise Unreadable(error.reason, f"cannot open the PDF: {error.reason}") from error
@@ -160,15 +176,13 @@ def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) ->
         folder = folder_of()
         images = []
         for page in pages:
-            target = folder / _page_name(prefix, page, crop)
-            if not _already_made(target):
-                scale = _RHWP_SCALE
-                if crop:
-                    scale = min(_RHWP_SCALE_LIMIT, _RHWP_SCALE / max(crop[2] - crop[0], crop[3] - crop[1]))
-                with tempfile.TemporaryDirectory(prefix="clerk-page-") as folder_raw, _replacing(target) as partial:
-                    raw = os.path.join(folder_raw, "raw.png")
-                    rhwp.render_page(path, binary, page, raw, scale)
-                    _shape_rendered(raw, partial, crop)
+            scale = _RHWP_SCALE
+            if crop:
+                scale = min(_RHWP_SCALE_LIMIT, _RHWP_SCALE / max(crop[2] - crop[0], crop[3] - crop[1]))
+            with tempfile.TemporaryDirectory(prefix="clerk-page-") as folder_raw, _new_file(folder, lambda: _page_name(prefix, page, crop)) as (target, partial):
+                raw = os.path.join(folder_raw, "raw.png")
+                rhwp.render_page(path, binary, page, raw, scale)
+                _shape_rendered(raw, partial, crop)
             width, height = _size_of(target)
             images.append({"page": page, "path": str(target.resolve()), "width": width, "height": height, "source_name": None})
     except rhwp.ToolError as error:
@@ -184,7 +198,7 @@ def _safe_stem(name: str) -> str:
     return encoded[:_NAME_BYTES_LIMIT].decode("utf-8", "ignore") or "image"
 
 
-def _write_member(path: str, member: str, page, folder: Path, prefix: str, used: set) -> dict:
+def _write_member(path: str, member: str, page, folder: Path, prefix: str) -> dict:
     """Write one image entry. If it cannot be written, give a skipped entry with the reason."""
     from PIL import Image
 
@@ -200,15 +214,7 @@ def _write_member(path: str, member: str, page, folder: Path, prefix: str, used:
                 image.load()
                 size = image.size
                 suffix = _KEPT_FORMATS.get(image_format, ".png")
-                stem = f"{prefix}_{_safe_stem(member)}"
-                candidate = stem + suffix
-                counter = 1
-                while candidate in used:
-                    counter += 1
-                    candidate = f"{stem}_{counter}{suffix}"
-                used.add(candidate)
-                target = folder / candidate
-                with _replacing(target) as partial:
+                with _new_file(folder, lambda: f"{prefix}_{_safe_stem(member)}_{_unique()}{suffix}") as (target, partial):
                     if image_format in _KEPT_FORMATS:
                         partial.write_bytes(data)
                     else:
@@ -227,9 +233,8 @@ def _collect(path: str, members, folder_of, prefix: str) -> tuple:
     if not members:
         return images, skipped
     folder = folder_of()
-    used = set()
     for member, page in members:
-        outcome = _write_member(path, member, page, folder, prefix, used)
+        outcome = _write_member(path, member, page, folder, prefix)
         if "image" in outcome:
             images.append(outcome["image"])
         else:

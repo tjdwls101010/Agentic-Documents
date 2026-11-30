@@ -32,7 +32,7 @@ def test_pdf_page_is_rendered_with_long_side_1568(cli, tmp_path):
     data = result.json
     assert data["kind"] == "pdf" and data["source"] == "render" and data["page_basis"] == "physical"
     entry = data["images"][0]
-    assert entry["page"] == 2 and os.path.isabs(entry["path"]) and entry["path"].endswith("_p0002.png")
+    assert entry["page"] == 2 and os.path.isabs(entry["path"]) and __import__("re").search(r"_p0002_[0-9a-f]{6}\.png$", entry["path"])
     with Image.open(entry["path"]) as image:
         assert max(image.size) == 1568 and image.size == (entry["width"], entry["height"])
     assert Path(entry["path"]).parent == (work / ".clerk/pages").resolve()
@@ -217,9 +217,9 @@ def test_symlink_in_the_folder_is_not_written_through(cli, tmp_path):
     victim = tmp_path / "남의파일.txt"
     victim.write_text("지키기")
     os.symlink(victim, first)
-    assert cli("image", path, "--pages", "1", cwd=tmp_path).code == 0
+    second = cli("image", path, "--pages", "1", cwd=tmp_path)
+    assert second.code == 0 and second.json["images"][0]["path"] != first
     assert victim.read_text() == "지키기"
-    assert not os.path.islink(first)
 
 
 def test_existing_gitignore_is_left_alone(cli, tmp_path):
@@ -291,9 +291,10 @@ def test_hard_link_at_the_output_name_is_not_overwritten(cli, tmp_path):
     victim = tmp_path / "남의파일.txt"
     victim.write_text("지키기")
     os.link(victim, made)
-    assert cli("image", path, cwd=work).code == 0
+    again = cli("image", path, cwd=work)
+    assert again.code == 0 and again.json["images"][0]["path"] != made
     assert victim.read_text() == "지키기"
-    with Image.open(made) as image:
+    with Image.open(again.json["images"][0]["path"]) as image:
         assert image.format == "PNG"
 
 
@@ -359,3 +360,66 @@ def test_image_help_states_the_zoom_limit(cli):
 def test_crop_on_embedded_formats_is_exit_2(cli, tmp_path):
     result = cli("image", make_docx_with_media(tmp_path / "a.docx", image1__png=png_bytes()), "--crop", "0,0,1,1", cwd=tmp_path)
     assert result.code == 2 and "pdf" in result.err
+
+
+def test_two_calls_at_once_for_the_same_page_get_their_own_files(cli, tmp_path):
+    # Two sessions drawing the same page at the same moment used to share one name and one `.part` file.
+    import re
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = pdf(tmp_path / "a.pdf", "one " + LONG)
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda _: cli("image", path, "--pages", "1", cwd=tmp_path), range(2)))
+    paths = [result.json["images"][0]["path"] for result in results]
+    assert all(result.code == 0 for result in results) and paths[0] != paths[1]
+    for made in paths:
+        assert re.fullmatch(r"[0-9a-f]{12}_p0001_[0-9a-f]{6}\.png", os.path.basename(made))
+        with Image.open(made) as image:
+            image.load()
+    assert sorted(os.listdir(tmp_path / ".clerk/pages")) == sorted(os.path.basename(made) for made in paths)
+
+
+def test_a_page_is_drawn_again_rather_than_reused(cli, tmp_path):
+    path = pdf(tmp_path / "a.pdf", "one " + LONG)
+    first = cli("image", path, "--pages", "1", cwd=tmp_path).json["images"][0]["path"]
+    second = cli("image", path, "--pages", "1", cwd=tmp_path).json["images"][0]["path"]
+    assert first != second and os.path.exists(first) and os.path.exists(second)
+
+
+def test_embedded_pictures_get_unique_names_too(cli, tmp_path):
+    path = make_docx_with_media(tmp_path / "a.docx", image1__png=png_bytes())
+    first = cli("image", path, cwd=tmp_path).json["images"][0]["path"]
+    second = cli("image", path, cwd=tmp_path).json["images"][0]["path"]
+    assert first != second and os.path.exists(first) and os.path.exists(second)
+
+
+def test_pictures_get_the_usual_file_mode(cli, tmp_path):
+    made = cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "1", cwd=tmp_path).json["images"][0]["path"]
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(os.stat(made).st_mode) == 0o666 & ~mask
+
+
+def test_a_name_already_taken_is_never_overwritten(tmp_path, monkeypatch):
+    # Randomness is the boundary doubled here: a repeated suffix forces the collision a real run meets once in millions.
+    import secrets
+
+    from clerk import images
+
+    path = make_docx_with_media(tmp_path / "a.docx", image1__png=png_bytes((10, 10)), image1__PNG=png_bytes((20, 20)))
+    suffixes = iter(["aaaaaa", "aaaaaa", "bbbbbb"])
+    monkeypatch.setattr(secrets, "token_hex", lambda _n: next(suffixes))
+    made = images.make_images(str(path), out_dir=str(tmp_path / "out"))["images"]
+    assert len({entry["path"] for entry in made}) == 2
+    assert sorted(Image.open(entry["path"]).size[0] for entry in made) == [10, 20]
+
+
+def test_old_temporary_files_of_killed_calls_are_cleaned(cli, tmp_path):
+    folder = tmp_path / ".clerk/pages"
+    folder.mkdir(parents=True)
+    old = time.time() - 2 * 86400
+    (left := folder / ".0123456789ab_p0001_aaaaaa.x1y2z3.part").write_bytes(b"x")
+    (fresh := folder / ".0123456789ab_p0002_bbbbbb.x1y2z3.part").write_bytes(b"x")
+    os.utime(left, (old, old))
+    assert cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "1", cwd=tmp_path).code == 0
+    assert not left.exists() and fresh.exists()
