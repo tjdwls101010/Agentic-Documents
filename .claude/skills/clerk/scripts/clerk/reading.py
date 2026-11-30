@@ -238,7 +238,7 @@ def _blank_pdf_pages(path: str, named=frozenset()):
     def blank(pages) -> set:
         try:
             return pdf.blank_pages(path, sorted(pages)) | (set(pages) & set(named))
-        except pdf.DocumentError:
+        except (pdf.DocumentError, OSError):  # cannot reopen it: only what another warning names is left out
             return set(pages) & set(named)
 
     return blank

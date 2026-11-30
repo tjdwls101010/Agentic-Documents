@@ -113,6 +113,8 @@ def _is_multi_column(segments, width: float, height: float) -> bool:
 
 
 _UNION_LIMIT = 64
+# Images can sit inside nested form objects; the reported case was five levels deep. Deeper than any real document seen, so a page is not wrongly called blank.
+_FORM_DEPTH = 32
 
 
 def _union_area(boxes) -> float:
@@ -146,7 +148,7 @@ def _layout_of(page, columns: bool = True) -> PageLayout:
         page_right, page_top = min(media[2], crop[2]), min(media[3], crop[3])
     except Exception:  # no usable box: assume the page starts at the origin
         page_left, page_bottom, page_right, page_top = 0.0, 0.0, width, height
-    objects = list(page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=5))
+    objects = list(page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=_FORM_DEPTH))
     boxes = []
     for item in objects:
         try:
@@ -187,7 +189,7 @@ def blank_pages(path, pages) -> set:
             except pypdfium2.PdfiumError:
                 continue
             try:
-                if not any(True for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=5)):
+                if not any(True for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=_FORM_DEPTH)):
                     blank.add(number)
             finally:
                 page.close()
