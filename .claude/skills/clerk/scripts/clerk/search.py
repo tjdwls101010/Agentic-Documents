@@ -108,15 +108,24 @@ def _search_file(path: str, extracted, query: Query) -> dict:
     }
 
 
-def _matching_pages(path: str, query: Query, binary: str) -> list:
-    """Runs inside a worker: match the main query against rhwp's page text. Line breaks are typeset lines, so they are crossed. --and words are not used for pages."""
-    pattern = _patterns(query.text, query.regex, True)[1]
+def _matching_pages(path: str, query: Query, binary: str, exact: bool) -> list:
+    """Runs inside a worker: match the main query against rhwp's page text, whose line breaks are typeset lines. --and words are not used for pages.
+
+    A file with exact matches is paged by the exact match only, so a page holding just a spacing variant is not listed; a file with variants only is paged by the variant.
+    """
+    if query.regex:
+        pattern = _patterns(query.text, True, True)[0]
+    elif exact:
+        pattern = normalize.typeset_exact(query.text)
+    else:
+        pattern = _patterns(query.text, False, True)[1]
     return [number for number, text in enumerate(rhwp.page_texts(path, binary), 1) if _has_match(pattern, normalize.fold(text))]
 
 
-def _page_job(path: str, query: Query, binary: str):
+def _page_job(item: tuple, query: Query, binary: str):
+    path, exact = item
     try:
-        return _matching_pages(path, query, binary)
+        return _matching_pages(path, query, binary, exact)
     except rhwp.ToolError:
         return None
 
@@ -210,11 +219,11 @@ def _resolve_hancom_pages(documents, query: Query, notes: list) -> None:
         failed = True
     else:
         with closing(
-            scan.run_isolated(_page_job, list(entries), timeout=rhwp.PAGE_TEXT_TIMEOUT + _PAGE_TIMEOUT_MARGIN, args=(query, binary))
+            scan.run_isolated(_page_job, [(path, entry["exact"] > 0) for path, entry in entries.items()], timeout=rhwp.PAGE_TEXT_TIMEOUT + _PAGE_TIMEOUT_MARGIN, args=(query, binary))
         ) as outcomes:
             for outcome in outcomes:
                 if outcome.failure is None and outcome.value is not None:
-                    entries[outcome.item]["pages"] = outcome.value
+                    entries[outcome.item[0]]["pages"] = outcome.value
                 else:
                     failed = True
     for entry in entries.values():

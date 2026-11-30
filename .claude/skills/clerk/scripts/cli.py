@@ -109,7 +109,7 @@ results[]: in rank order. document (name of the group of same-named files in one
 files[]: path, kind, exact, spacing_variants, pages or cells (see below), page_basis.
   exact: number of exact matches, where a space in the query matches any run of spaces.
   spacing_variants: matches outside the exact ones, found by also allowing spaces between letters. False hits, where the letters run across two separate words, land here too.
-  pages: each file's own pages. They say nothing about correspondence between files. [] means in the text but the page could not be fixed; null means the page is unknown.
+  pages: each file's own pages. They say nothing about correspondence between files. [] means in the text but the page could not be fixed; null means the page is unknown. For hwp and hwpx, a file with exact matches lists only pages with an exact match, and a file with only spacing variants lists the variants' pages.
   cells (xlsx): up to 10 as `sheetNumber:sheetName!cell`; the rest are counted in cells_more.
   page_basis:
     physical: pdf physical page order. May differ from printed page numbers.

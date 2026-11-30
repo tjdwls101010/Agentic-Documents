@@ -241,6 +241,21 @@ def test_hwp_pages_come_from_rhwp(cli, tmp_path, fake_rhwp):
     assert file["summary"]["notes"] == []
 
 
+def test_hwp_pages_of_a_file_with_exact_matches_skip_variant_only_pages(cli, tmp_path, fake_rhwp):
+    hwpx(tmp_path / "a.hwpx", "가상자산 이용자 보호와 가상자산이용자 " + LONG)
+    pages = json.dumps(["가상자산\n이용자 보호", "가상자산이용자", "가상자\n산 이용자", "무관"])
+    entry = cli("search", "가상자산 이용자", tmp_path, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": pages}).json["results"][0]["files"][0]
+    assert (entry["exact"], entry["spacing_variants"]) == (1, 1)
+    assert entry["pages"] == [1, 3]
+
+
+def test_hwp_pages_of_a_variant_only_file_use_the_variant(cli, tmp_path, fake_rhwp):
+    hwpx(tmp_path / "a.hwpx", "가상자산이용자 " + LONG)
+    pages = json.dumps(["표지", "가상자산이용자"])
+    entry = cli("search", "가상자산 이용자", tmp_path, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": pages}).json["results"][0]["files"][0]
+    assert entry["exact"] == 0 and entry["pages"] == [2]
+
+
 def test_hwp_page_undetermined_is_empty_list(cli, tmp_path, fake_rhwp):
     hwpx(tmp_path / "a.hwpx", "담합 사건 " + LONG)
     entry = cli("search", "담합", tmp_path, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": json.dumps(["다른 글"])}).json["results"][0]["files"][0]
