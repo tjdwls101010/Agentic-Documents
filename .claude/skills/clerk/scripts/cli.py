@@ -209,7 +209,7 @@ By format:
 Output (one JSON document): {"kind", "source", "page_basis", "images": [{"page", "path", "width", "height", "source_name"}], "skipped": [{"page", "source_name", "reason"}]}
 path is absolute. BMP is converted to PNG. Formats that cannot be opened, such as EMF and WMF, go to skipped (reason: unsupported_format, too_large).
 
-Where files go: --out-dir, otherwise `.clerk/pages/` in the working folder. Every call writes new files with a random suffix (`<12 hex>_p0007_<6 hex>.png`), so calls running at once never share a file and nothing is reused. The folder is created only when writing, together with `.clerk/.gitignore` (`*`). Images older than a day are deleted only in the default folder. Nothing is deleted in --out-dir.
+Where files go: --out-dir, otherwise `.clerk/pages/` in the working folder. Every call writes new files with a random suffix (`<12 hex>_p0007_<6 hex>.png`) and never overwrites an existing name, so calls running at once never share a file and nothing is reused. The folder is created only when writing, together with `.clerk/.gitignore` (`*`). Images older than a day are deleted only in the default folder. Nothing is deleted in --out-dir.
 The default folder is inside the working folder, so Read opens it without asking. If --out-dir is outside the working folder, Read may ask for permission.
 
 Exit codes:

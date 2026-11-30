@@ -27,6 +27,9 @@ _DOCTOR_HINT = "Install it or check its state with `doctor --fix`"
 _BAD_NAME = re.compile(r'[/\\\x00-\x1f]')
 # Names of the images this skill makes. Even in the default folder only these are deleted.
 _OWN_PICTURE = re.compile(r"[0-9a-f]{12}_.+\.(?:png|jpg|gif|webp)")
+# A call killed mid-write (SIGTERM, SIGKILL) leaves its hidden temporary file; no later call reuses the name.
+_OWN_PARTIAL = re.compile(r"\.[0-9a-f]{12}_.+\.part")
+_NAME_TRIES = 20
 
 
 def _prepare_default_folder() -> Path:
@@ -56,7 +59,7 @@ def _drop_old_pictures(folder: Path) -> None:
         return
     for entry in entries:
         try:
-            if _OWN_PICTURE.fullmatch(entry.name) and entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < limit:
+            if (_OWN_PICTURE.fullmatch(entry.name) or _OWN_PARTIAL.fullmatch(entry.name)) and entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < limit:
                 os.unlink(entry.path)
         except OSError:
             continue
@@ -72,18 +75,37 @@ def _unique() -> str:
     return secrets.token_hex(3)
 
 
+def _claim(folder: Path, make_name) -> Path:
+    """Create an empty file under a fresh name, never one that exists, so no other call's file is overwritten. It gets the usual mode (0666 less the umask)."""
+    for _ in range(_NAME_TRIES):
+        target = folder / make_name()
+        try:
+            os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+        except FileExistsError:
+            continue
+        return target
+    raise FileExistsError(f"no free name in {folder}")
+
+
 @contextlib.contextmanager
-def _replacing(target: Path):
-    """Write to a hidden temporary file of this call's own in the same folder and swap it in at the end. An interruption leaves no truncated image, and a link in its place is not written through."""
-    handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.stem}.", suffix=".part")
-    os.close(handle)
-    partial = Path(name)
+def _new_file(folder: Path, make_name):
+    """Yield (target, partial): write to partial, a hidden temporary file of this call's own, and it is swapped into target at the end. An interruption leaves neither a truncated image nor an empty placeholder."""
+    target = _claim(folder, make_name)
+    finished = False
+    partial = None
     try:
-        yield partial
+        handle, name = tempfile.mkstemp(dir=folder, prefix=f".{target.stem}.", suffix=".part")
+        os.close(handle)
+        partial = Path(name)
+        os.chmod(partial, target.stat().st_mode & 0o777)  # mkstemp makes 0600; keep the mode the result would have had
+        yield target, partial
         os.replace(partial, target)
+        finished = True
     finally:
-        if os.path.lexists(partial):
+        if partial is not None and os.path.lexists(partial):
             partial.unlink()
+        if not finished and os.path.lexists(target):
+            target.unlink()
 
 
 def _size_of(path: Path) -> tuple:
@@ -130,8 +152,7 @@ def _render_pdf(path: str, pages, folder_of, prefix: str, crop) -> dict:
         folder = folder_of()
         images = []
         for page in pages:
-            target = folder / _page_name(prefix, page, crop)
-            with _replacing(target) as partial:
+            with _new_file(folder, lambda: _page_name(prefix, page, crop)) as (target, partial):
                 width, height = pdf.render_page(path, page, partial, _LONG_SIDE, crop)
             images.append({"page": page, "path": str(target.resolve()), "width": width, "height": height, "source_name": None})
     except pdf.DocumentError as error:
@@ -155,11 +176,10 @@ def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) ->
         folder = folder_of()
         images = []
         for page in pages:
-            target = folder / _page_name(prefix, page, crop)
             scale = _RHWP_SCALE
             if crop:
                 scale = min(_RHWP_SCALE_LIMIT, _RHWP_SCALE / max(crop[2] - crop[0], crop[3] - crop[1]))
-            with tempfile.TemporaryDirectory(prefix="clerk-page-") as folder_raw, _replacing(target) as partial:
+            with tempfile.TemporaryDirectory(prefix="clerk-page-") as folder_raw, _new_file(folder, lambda: _page_name(prefix, page, crop)) as (target, partial):
                 raw = os.path.join(folder_raw, "raw.png")
                 rhwp.render_page(path, binary, page, raw, scale)
                 _shape_rendered(raw, partial, crop)
@@ -194,8 +214,7 @@ def _write_member(path: str, member: str, page, folder: Path, prefix: str) -> di
                 image.load()
                 size = image.size
                 suffix = _KEPT_FORMATS.get(image_format, ".png")
-                target = folder / f"{prefix}_{_safe_stem(member)}_{_unique()}{suffix}"
-                with _replacing(target) as partial:
+                with _new_file(folder, lambda: f"{prefix}_{_safe_stem(member)}_{_unique()}{suffix}") as (target, partial):
                     if image_format in _KEPT_FORMATS:
                         partial.write_bytes(data)
                     else:

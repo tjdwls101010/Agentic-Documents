@@ -391,3 +391,35 @@ def test_embedded_pictures_get_unique_names_too(cli, tmp_path):
     first = cli("image", path, cwd=tmp_path).json["images"][0]["path"]
     second = cli("image", path, cwd=tmp_path).json["images"][0]["path"]
     assert first != second and os.path.exists(first) and os.path.exists(second)
+
+
+def test_pictures_get_the_usual_file_mode(cli, tmp_path):
+    made = cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "1", cwd=tmp_path).json["images"][0]["path"]
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(os.stat(made).st_mode) == 0o666 & ~mask
+
+
+def test_a_name_already_taken_is_never_overwritten(tmp_path, monkeypatch):
+    # Randomness is the boundary doubled here: a repeated suffix forces the collision a real run meets once in millions.
+    import secrets
+
+    from clerk import images
+
+    path = make_docx_with_media(tmp_path / "a.docx", image1__png=png_bytes((10, 10)), image1__PNG=png_bytes((20, 20)))
+    suffixes = iter(["aaaaaa", "aaaaaa", "bbbbbb"])
+    monkeypatch.setattr(secrets, "token_hex", lambda _n: next(suffixes))
+    made = images.make_images(str(path), out_dir=str(tmp_path / "out"))["images"]
+    assert len({entry["path"] for entry in made}) == 2
+    assert sorted(Image.open(entry["path"]).size[0] for entry in made) == [10, 20]
+
+
+def test_old_temporary_files_of_killed_calls_are_cleaned(cli, tmp_path):
+    folder = tmp_path / ".clerk/pages"
+    folder.mkdir(parents=True)
+    old = time.time() - 2 * 86400
+    (left := folder / ".0123456789ab_p0001_aaaaaa.x1y2z3.part").write_bytes(b"x")
+    (fresh := folder / ".0123456789ab_p0002_bbbbbb.x1y2z3.part").write_bytes(b"x")
+    os.utime(left, (old, old))
+    assert cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "1", cwd=tmp_path).code == 0
+    assert not left.exists() and fresh.exists()
