@@ -241,6 +241,21 @@ def test_hwp_pages_come_from_rhwp(cli, tmp_path, fake_rhwp):
     assert file["summary"]["notes"] == []
 
 
+def test_hwp_pages_of_a_file_with_exact_matches_skip_variant_only_pages(cli, tmp_path, fake_rhwp):
+    hwpx(tmp_path / "a.hwpx", "가상자산 이용자 보호와 가상자산이용자 " + LONG)
+    pages = json.dumps(["가상자산 \n이용자 보호", "가상자산이용자", "가상자\n산 이용자", "무관"])
+    entry = cli("search", "가상자산 이용자", tmp_path, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": pages}).json["results"][0]["files"][0]
+    assert (entry["exact"], entry["spacing_variants"]) == (1, 1)
+    assert entry["pages"] == [1, 3]
+
+
+def test_hwp_pages_of_a_variant_only_file_use_the_variant(cli, tmp_path, fake_rhwp):
+    hwpx(tmp_path / "a.hwpx", "가상자산이용자 " + LONG)
+    pages = json.dumps(["표지", "가상자산이용자"])
+    entry = cli("search", "가상자산 이용자", tmp_path, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": pages}).json["results"][0]["files"][0]
+    assert entry["exact"] == 0 and entry["pages"] == [2]
+
+
 def test_hwp_page_undetermined_is_empty_list(cli, tmp_path, fake_rhwp):
     hwpx(tmp_path / "a.hwpx", "담합 사건 " + LONG)
     entry = cli("search", "담합", tmp_path, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": json.dumps(["다른 글"])}).json["results"][0]["files"][0]
@@ -667,3 +682,15 @@ def test_argument_errors_name_the_expected_value(cli, tmp_path):
     assert zero.code == 2 and "must be 1 or more" in zero.err
     word = cli("search", "말", tmp_path, "--limit", "x")
     assert word.code == 2 and "invalid positive integer value" in word.err and "_positive" not in word.err
+
+
+
+def test_a_line_break_where_the_source_had_no_space_is_not_an_exact_page(cli, tmp_path, fake_rhwp):
+    # The real fixture: '재발방지명령' laid out as '재발\n방지명령' on page 1; the spaced match is on page 2. rhwp keeps a source space before a line break.
+    hwpx(tmp_path / "a.hwpx", "재발방지명령과 재발 방지 " + LONG)
+    pages = json.dumps(["명령(재발\n방지명령", "도록 재발 방지를", "향후 재발방지를"])
+    entry = cli("search", "재발 방지", tmp_path, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": pages}).json["results"][0]["files"][0]
+    assert entry["exact"] == 1 and entry["pages"] == [2]
+    wrapped = json.dumps(["표지", "도록 재발 \n방지를"])
+    entry = cli("search", "재발 방지", tmp_path, path_prefix=fake_rhwp, env={"FAKE_RHWP_PAGES": wrapped}).json["results"][0]["files"][0]
+    assert entry["pages"] == [2]

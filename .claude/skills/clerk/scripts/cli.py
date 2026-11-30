@@ -109,7 +109,7 @@ results[]: in rank order. document (name of the group of same-named files in one
 files[]: path, kind, exact, spacing_variants, pages or cells (see below), page_basis.
   exact: number of exact matches, where a space in the query matches any run of spaces.
   spacing_variants: matches outside the exact ones, found by also allowing spaces between letters. False hits, where the letters run across two separate words, land here too.
-  pages: each file's own pages. They say nothing about correspondence between files. [] means in the text but the page could not be fixed; null means the page is unknown.
+  pages: each file's own pages. They say nothing about correspondence between files. [] means in the text but the page could not be fixed; null means the page is unknown. For hwp and hwpx, a file with exact matches lists only pages with an exact match, and a file with only spacing variants lists the variants' pages.
   cells (xlsx): up to 10 as `sheetNumber:sheetName!cell`; the rest are counted in cells_more.
   page_basis:
     physical: pdf physical page order. May differ from printed page numbers.
@@ -179,12 +179,15 @@ By format:
   xlsx: per sheet, `## N: name (range)` and a table with column letters and row numbers. Empty rows and columns are dropped and the numbers stay as in the file. A cell shows its displayed value, `[value …]` when the stored value differs, and `[=…]` for a formula. A formula cell's value is the cache saved in the file and is not recalculated.
   HWP 3.x, .hml and .xls are attempted only (page_basis none).
 
-warnings: [{code, pages, message}]. They are heuristics; no warning does not mean safe.
-  empty_cells_with_images: the page has images and a table with empty cells. The values may be images. Look with `image`.
+warnings: [{code, pages, message}]. They are heuristics; no warning does not mean safe. They cover every page this call read, not only the pages in this chunk.
+  empty_cells_with_images: the page has images and a table with empty cells. The values may be images. Look with `image`. For hwp and hwpx rhwp gives no image area, so any image counts and it often fires on pages whose only images are logos; a whole-file hwp or hwpx read has no pages to attach it to.
+  images_not_in_text: pdf pages whose images cover at least 10% of the page, overlaps counted once (and that did not get empty_cells_with_images). What is inside the images (tables drawn as pictures, charts, screenshots) may be missing from the text; only the area is measured. Look with `image`.
   layout_suspect: columns or a two-page spread may have been taken for a table, or the reading order is mixed. Look with `--no-tables` or `image`.
   table_may_span_pages: a table spanning pages may appear whole on each page.
   stale_formula_cache: formula cell values may be out of date.
   page_count_unavailable: rhwp is unavailable, so pages are unknown.
+  page_count_differs: hwp or hwpx whose rhwp page count differs from its one same-named PDF in the folder (the message gives both). Equal counts do not mean the pages correspond.
+  pages_missing: pages asked for (all pages when --pages is absent; pdf, pptx, and hwp or hwpx with --pages) that the reader did not return, so their text is absent. A page returned with empty text is not listed.
   Other kordoc codes (SKIPPED_IMAGE, NEEDS_OCR, OCR_LOW_CONF, etc.) are passed through as they are.
 
 Reading on: if the document exceeds --max-chars, next_offset is given. Passing it to --offset with the same arguments continues, and the chunks joined equal the whole text. This holds even when one page exceeds the limit.
@@ -193,7 +196,7 @@ Exit codes:
 0: success.
 2: usage error (missing path, --pages out of range (the message gives the page count), --pages on a format without pages, a non-target file, --no-tables or --ocr outside pdf, --ocr without --pages).
 3: the target file cannot be read. stdout is {"error": {"code", "message"}} and code is one of encrypted, distribution, corrupt, not_a_document, unsupported, too_large, io.
-4: a required tool is missing or failed. The message points to `doctor --fix`.
+4: a required tool is missing or failed. The message points to `doctor --fix`. With --ocr, also when OCR could not run on a page (stdout stays empty and the message gives kordoc's cause); a page OCR ran on and found empty is an OCR_FAILED warning instead.
 130: interrupted.
 """
 
@@ -255,7 +258,7 @@ def _build_parser():
     read.add_argument("file", metavar="FILE", help="file to read")
     read.add_argument("--pages", metavar="R", type=_page_range, help="pages to read. Same syntax as Read's pages (3, 1-5, 1,3,5-7). Pages start at 1. Slides for pptx, sheet numbers for xlsx")
     read.add_argument("--no-tables", action="store_true", help="pdf only. Turn table detection off and output in reading order. For pages where columns or a spread were taken for a table. Real tables may break, so it is not the default")
-    read.add_argument("--ocr", action="store_true", help="pdf only. OCR pages without text. --pages is required. Takes 1-3 seconds per page and is hard to stop once started. Image values inside tables may not come out even with OCR. The first use downloads the models (about 18MB). For other formats look with `image`")
+    read.add_argument("--ocr", action="store_true", help="pdf only. OCR the given pages: pages without a text layer, and image regions kordoc finds on pages that have one. --pages is required. Takes 1-3 seconds per page and is hard to stop once started. Image values inside tables may not come out even with OCR. The first use downloads the models (about 18MB). For other formats look with `image`")
     read.add_argument("--offset", type=_non_negative, default=0, help="character position in the assembled text (default 0). Pass next_offset as is")
     read.add_argument("--max-chars", type=_positive, default=20000, help="characters to output this time (default 20000)")
 

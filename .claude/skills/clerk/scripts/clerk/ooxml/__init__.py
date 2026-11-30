@@ -1,5 +1,6 @@
 """Read text, slide order, cell display values and embedded images from docx, pptx and xlsx originals."""
 import datetime as dt
+import decimal
 import itertools
 import posixpath
 import re
@@ -309,6 +310,10 @@ def read_member(path, name: str, limit: int) -> bytes | None:
 
 _PERCENT = re.compile(r"%\s*(?:_.)?\s*$")
 _DECIMALS = re.compile(r"\.(0+)")
+_ZERO_PADDED = re.compile(r"(0{2,})(?:\.0+)?")
+_MASK = re.compile(r"([(\-]?)(0+)(\.0+)?(\)?)")
+_QUOTED = re.compile(r'"([^"]*)"')
+_BRACKETED = re.compile(r"\[[^\]]*\]")
 
 
 def _plain_number(value) -> str:
@@ -331,9 +336,12 @@ def _raw_text(value) -> str:
 
 def _display_text(value, number_format: str) -> str:
     """Restore the value the file shows. Saving turns format IDs into custom numbers, so the format string decides."""
-    # Seongjin: only dates, percentages and thousands separators are restored; currency symbols and conditional formats stay raw. Extend it when a real case appears where searching the displayed value misses.
+    # Seongjin: only dates, percentages, thousands separators and zero-padded codes (`0000`) are restored; currency symbols and conditional formats stay raw. Extend it when a real case appears where searching the displayed value misses.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return _raw_text(value)
+    padded = _zero_padded(value, number_format or "")
+    if padded is not None:
+        return padded
     section = (number_format or "").split(";")[0]
     decimals = _DECIMALS.search(section)
     places = len(decimals.group(1)) if decimals else 0
@@ -342,6 +350,37 @@ def _display_text(value, number_format: str) -> str:
     if "#,##0" in section:
         return f"{value:,.{places}f}"
     return _plain_number(value)
+
+
+def _zero_padded(value, number_format: str) -> str | None:
+    """A code column such as `0000` shows 7 as 0007; searching the shown code must find it. None when the format is not such a mask.
+
+    Excel picks the section by sign (positive;negative;zero), rounds half away from zero, and puts a minus sign before a negative value only when the chosen section has none of its own.
+    """
+    sections = number_format.split(";")
+    if not _ZERO_PADDED.fullmatch(_BRACKETED.sub("", sections[0]).strip()):
+        return None
+    section, negative_section = sections[0].strip(), False
+    if value < 0 and len(sections) >= 2 and sections[1].strip() != "@":
+        section, negative_section = sections[1], True
+    elif value == 0 and len(sections) >= 3 and sections[2].strip() != "@":
+        section = sections[2]
+    section = _BRACKETED.sub("", section).strip()  # colours and conditions such as [Red] do not change the digits
+    if not section:
+        return ""  # an empty section shows nothing
+    literal = _QUOTED.fullmatch(section)
+    if literal:
+        return literal.group(1)
+    shape = _MASK.fullmatch(section)
+    if not shape:
+        return None  # a section this does not understand: the stored value is shown instead
+    before, zeros, fraction, after = shape.groups()
+    places = len(fraction) - 1 if fraction else 0
+    with decimal.localcontext(decimal.Context(prec=400)):  # a float has at most 309 integer digits; the default 28 cannot hold 1e30.00
+        rounded = abs(decimal.Decimal(repr(value))).quantize(decimal.Decimal(1).scaleb(-places), rounding=decimal.ROUND_HALF_UP)
+    whole, dot, digits = f"{rounded:f}".partition(".")
+    sign = "-" if value < 0 and not negative_section else ""
+    return f"{sign}{before}{whole.zfill(len(zeros))}{dot}{digits}{after}"
 
 
 def _sheet_cells(values, formulas) -> list:

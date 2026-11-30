@@ -470,3 +470,39 @@ def test_pptx_slide_id_without_relationship_attribute_is_corrupt(tmp_path):
 
     b.rewrite_zip(path, drop_attribute)
     assert extract.extract(path).error == "corrupt"
+
+
+def test_xlsx_zero_padded_formats_keep_their_digits(tmp_path):
+    # Expected values are what Excel shows for these formats (a code column `0000` shows 7 as 0007).
+    import openpyxl
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    for address, value, number_format in [("A1", 7, "0000"), ("A2", -5, "00"), ("A3", 7.5, "000.00"), ("A4", 7, "0"), ("A5", 12345, "000"), ("A6", 7.6, "0000")]:
+        sheet[address] = value
+        sheet[address].number_format = number_format
+    workbook.save(tmp_path / "codes.xlsx")
+    found = cells(extract.extract(tmp_path / "codes.xlsx"))
+    assert found["1:Sheet!A1"] == "0007 [value 7]"
+    assert found["1:Sheet!A2"] == "-05 [value -5]"
+    assert found["1:Sheet!A3"] == "007.50 [value 7.5]"
+    assert found["1:Sheet!A4"] == "7"
+    assert found["1:Sheet!A5"] == "12345"
+    assert found["1:Sheet!A6"] == "0008 [value 7.6]"
+
+
+
+def test_xlsx_zero_padded_formats_round_like_excel_and_follow_their_sections(tmp_path):
+    # Expected values are Excel's display for these formats.
+    import openpyxl
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    cases = [("A1", 0.5, "00", "01"), ("A2", 2.675, "00.00", "02.68"), ("A3", 1e30, "00.00", "1000000000000000000000000000000.00"), ("A4", -0.004, "00.00", "-00.00"), ("A5", -7, "0000;(0000)", "(0007)"), ("A6", 0, '0000;-0000;"zero"', "zero"), ("A7", 7, "0000;@", "0007"), ("A8", -7, "0000;-0000", "-0007"), ("A9", -7, "0000;[Red]-0000", "-0007"), ("A10", -7, "[Blue]0000;[Red]0000", "0007"), ("A11", -7, "0000;", "")]
+    for address, value, number_format, _ in cases:
+        sheet[address] = value
+        sheet[address].number_format = number_format
+    workbook.save(tmp_path / "codes.xlsx")
+    found = cells(extract.extract(tmp_path / "codes.xlsx"))
+    for address, _, _, shown in cases:
+        assert found.get(f"1:Sheet!{address}", "").split("[value")[0].strip() == shown, address

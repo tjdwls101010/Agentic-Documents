@@ -144,3 +144,10 @@ def test_fix_recovers_an_empty_environment(tmp_path):
     assert data["rhwp"]["ok"]
     head, body = split(real("read", FIXTURES / "equation_real.hwp", "--pages", "1", env=env_no_rhwp))
     assert body.startswith("[p.1]\n")
+
+
+def test_real_hwp_page_of_a_spaced_phrase_skips_a_page_where_it_is_one_word():
+    # rhwp lays out '재발방지명령' as '재발\n방지명령' on page 1; the spaced '재발 방지' is on page 2 (reproduced in independent review).
+    data = json.loads(real("search", "재발 방지", FIXTURES / "equation_real.hwp").stdout)
+    entry = data["results"][0]["files"][0]
+    assert entry["exact"] == 1 and entry["pages"] == [2]

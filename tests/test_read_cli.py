@@ -166,6 +166,23 @@ def test_small_icons_in_a_mostly_empty_table_still_warn(cli, tmp_path, node_path
     assert [w["code"] for w in split(cli("read", icons, path_prefix=node_path, env=env))[0]["warnings"]] == ["empty_cells_with_images"]
 
 
+def test_pdf_page_mostly_covered_by_images_says_their_content_is_not_in_the_text(cli, tmp_path, node_path, fake_kordoc):
+    # The AML plan PDF p.3: its tables are pictures (66,998 only in a chart), so the text has no table and no empty cell to point at.
+    big = b.write_pdf_with_image(tmp_path / "큰그림.pdf", image_size=(300, 300))
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "글 ![image](a.png)")])}
+    head = split(cli("read", big, path_prefix=node_path, env=env))[0]
+    warning = [w for w in head["warnings"] if w["code"] == "images_not_in_text"]
+    assert len(warning) == 1 and warning[0]["pages"] == [1] and "image" in warning[0]["message"]
+    small = b.write_pdf_with_image(tmp_path / "작은그림.pdf", image_size=(150, 150))
+    assert split(cli("read", small, path_prefix=node_path, env=env))[0]["warnings"] == []
+
+
+def test_a_page_already_warned_for_empty_cells_is_not_warned_twice(cli, tmp_path, node_path, fake_kordoc):
+    big = b.write_pdf_with_image(tmp_path / "큰그림.pdf", image_size=(300, 300))
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, ICON_TABLE)])}
+    assert [w["code"] for w in split(cli("read", big, path_prefix=node_path, env=env))[0]["warnings"]] == ["empty_cells_with_images"]
+
+
 SENTENCE = "이 칸은 표로 오인된 문장의 한 조각으로 충분히 길다"
 
 
@@ -214,6 +231,29 @@ def test_kordoc_warnings_are_moved_and_hidden_filter_is_dropped(cli, tmp_path, n
     codes = {w["code"]: w for w in head["warnings"]}
     assert set(codes) == {"SKIPPED_IMAGE", "NEEDS_OCR"}
     assert codes["SKIPPED_IMAGE"]["pages"] == [1, 2]
+
+
+def test_ocr_that_could_not_run_is_exit_4_with_the_cause(cli, tmp_path, node_path, fake_kordoc):
+    # The real case: the OCR model download failed in a sandbox without network, and read still exited 0.
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, None)
+    failed = [{"code": "OCR_FAILED", "message": "페이지 2 OCR 실패: fetch failed", "page": 2}]
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "글"), (2, "")], warnings=failed)}
+    result = cli("read", path, "--ocr", "--pages", "1-2", path_prefix=node_path, env=env)
+    assert result.code == 4 and result.out == ""
+    assert "fetch failed" in result.err and "image" in result.err
+    refused = {"FAKE_KORDOC_RESULT": json.dumps({"success": False, "code": "OCR_ENGINE_ERROR", "error": "model load failed"})}
+    result = cli("read", path, "--ocr", "--pages", "2", path_prefix=node_path, env=refused)
+    assert result.code == 4 and result.out == "" and "model load failed" in result.err
+
+
+def test_ocr_that_ran_and_found_no_text_is_a_warning(cli, tmp_path, node_path, fake_kordoc):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, None)
+    empty = [{"code": "OCR_FAILED", "message": "페이지 2 OCR 결과 없음", "page": 2}]
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "글"), (2, "")], warnings=empty)}
+    result = cli("read", path, "--ocr", "--pages", "1-2", path_prefix=node_path, env=env)
+    assert result.code == 0
+    warning = next(w for w in split(result)[0]["warnings"] if w["code"] == "OCR_FAILED")
+    assert warning["pages"] == [2] and "no text" in warning["message"] and "image" in warning["message"]
 
 
 def test_kordoc_ocr_messages_only_suggest_what_can_run(cli, tmp_path, node_path, fake_kordoc):
@@ -283,6 +323,32 @@ def test_pptx_slides_get_headers_and_picture_counts(cli, tmp_path, node_path, fa
     assert head["image_pages"] == [{"page": 1, "images": 1, "image_area": None}]
 
 
+def test_pages_the_reader_did_not_return_are_reported(cli, tmp_path, node_path, fake_kordoc):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, "b " + LONG, "c " + LONG)
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "one"), (3, "")])}
+    head = split(cli("read", path, "--pages", "1-3", path_prefix=node_path, env=env))[0]
+    missing = [w for w in head["warnings"] if w["code"] == "pages_missing"]
+    assert len(missing) == 1 and missing[0]["pages"] == [2] and "image" in missing[0]["message"]
+    whole = split(cli("read", path, path_prefix=node_path, env=env))[0]
+    assert [w["pages"] for w in whole["warnings"] if w["code"] == "pages_missing"] == [[2]]
+    complete = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "one"), (2, "two"), (3, "")])}
+    assert all(w["code"] != "pages_missing" for w in split(cli("read", path, path_prefix=node_path, env=complete))[0]["warnings"])
+
+
+def test_missing_pages_are_counted_before_the_text_is_cut(cli, tmp_path, node_path, fake_kordoc):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, "b " + LONG)
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "x" * 100)])}
+    head = split(cli("read", path, "--pages", "1-2", "--max-chars", "10", path_prefix=node_path, env=env))[0]
+    assert [w["pages"] for w in head["warnings"] if w["code"] == "pages_missing"] == [[2]]
+
+
+def test_hwp_pages_rhwp_did_not_return_are_reported(cli, tmp_path, fake_rhwp):
+    path = hwp(tmp_path / "a.hwp", "본문 " + LONG)
+    env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1", "쪽2", "쪽3"]), "FAKE_RHWP_SKIP_MARKDOWN": "2"}
+    head = split(cli("read", path, "--pages", "1-3", path_prefix=fake_rhwp, env=env))[0]
+    assert [w["pages"] for w in head["warnings"] if w["code"] == "pages_missing"] == [[2]]
+
+
 # ---------- hwp, hwpx ----------
 def test_hwp_whole_uses_kordoc_and_counts_from_rhwp(cli, tmp_path, node_path, fake_kordoc, fake_rhwp):
     path = hwp(tmp_path / "a.hwp", "본문 " + LONG)
@@ -310,6 +376,37 @@ def test_hwp_pages_use_rhwp_markdown_with_headers(cli, tmp_path, fake_rhwp):
     assert head["image_pages"] == [{"page": 2, "images": 1, "image_area": None}]
     assert any(w["code"] == "table_may_span_pages" for w in head["warnings"])
     assert cli("read", path, "--pages", "4", path_prefix=fake_rhwp, env=env).code == 2
+
+
+def page_count_warnings(head):
+    return [w for w in head["warnings"] if w["code"] == "page_count_differs"]
+
+
+def test_a_same_named_pdf_with_another_page_count_is_reported(cli, tmp_path, fake_rhwp, node_path, fake_kordoc):
+    path = hwpx(tmp_path / "보도.hwpx", "본문 " + LONG)
+    pdf(tmp_path / "보도.pdf", "a " + LONG, "b " + LONG)
+    env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1", "쪽2", "쪽3"]), "FAKE_KORDOC_RESULT": kordoc_result(markdown="전체")}
+    for extra in (["--pages", "1"], []):
+        head = split(cli("read", path, *extra, path_prefix=f"{node_path}:{fake_rhwp}", env=env))[0]
+        warning = page_count_warnings(head)
+        assert len(warning) == 1, extra
+        assert "3" in warning[0]["message"] and "2" in warning[0]["message"] and "image" in warning[0]["message"]
+
+
+def test_page_count_is_not_compared_without_exactly_one_readable_pdf(cli, tmp_path, fake_rhwp):
+    env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1", "쪽2", "쪽3"])}
+    same = hwpx(tmp_path / "같음" / "보도.hwpx", "본문 " + LONG)
+    pdf(tmp_path / "같음" / "보도.pdf", "a " + LONG, "b " + LONG, "c " + LONG)
+    assert page_count_warnings(split(cli("read", same, "--pages", "1", path_prefix=fake_rhwp, env=env))[0]) == []
+    two = hwpx(tmp_path / "둘" / "보도.hwpx", "본문 " + LONG)
+    pdf(tmp_path / "둘" / "보도.pdf", "a " + LONG)
+    pdf(tmp_path / "둘" / "보도..pdf", "a " + LONG)
+    assert page_count_warnings(split(cli("read", two, "--pages", "1", path_prefix=fake_rhwp, env=env))[0]) == []
+    broken = hwpx(tmp_path / "깨짐" / "보도.hwpx", "본문 " + LONG)
+    (tmp_path / "깨짐" / "보도.pdf").write_bytes(b"%PDF-1.4 garbage")
+    assert page_count_warnings(split(cli("read", broken, "--pages", "1", path_prefix=fake_rhwp, env=env))[0]) == []
+    alone = hwpx(tmp_path / "홀로" / "보도.hwpx", "본문 " + LONG)
+    assert page_count_warnings(split(cli("read", alone, "--pages", "1", path_prefix=fake_rhwp, env=env))[0]) == []
 
 
 def test_hwp_pages_without_rhwp_is_exit_4(cli, tmp_path):
@@ -504,3 +601,95 @@ def test_read_help_states_the_contract(cli):
     text = cli("read", "--help").out
     for word in ["page_basis", "physical", "estimated", "empty_cells_with_images", "layout_suspect", "--no-tables", "per page", "Exit codes", "[p.N]"]:
         assert word in text, word
+
+
+# ---------- review round: reading accuracy ----------
+def test_a_broken_same_named_pdf_does_not_stop_an_hwp_read(cli, tmp_path, fake_rhwp, node_path, fake_kordoc):
+    path = hwp(tmp_path / "같음.hwp", "본문 " + LONG)
+    (tmp_path / "같음.pdf").symlink_to(tmp_path / "없는.pdf")
+    env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1"]), "FAKE_KORDOC_RESULT": kordoc_result(markdown="전체")}
+    for extra in (["--pages", "1"], []):
+        result = cli("read", path, *extra, path_prefix=f"{node_path}:{fake_rhwp}", env=env)
+        assert result.code == 0, (extra, result.err)
+        assert all(w["code"] != "page_count_differs" for w in split(result)[0]["warnings"])
+
+
+def test_a_blank_page_left_out_of_an_explicit_request_is_not_missing(cli, tmp_path, node_path, fake_kordoc):
+    # Real kordoc leaves a blank page out when --pages names it, though a whole read returns it empty.
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, None, "c " + LONG)
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "a"), (3, "c")])}
+    head = split(cli("read", path, "--pages", "1-3", path_prefix=node_path, env=env))[0]
+    assert all(w["code"] != "pages_missing" for w in head["warnings"])
+
+
+def test_a_blank_slide_left_out_is_not_missing_but_a_slide_with_text_is(cli, tmp_path, node_path, fake_kordoc):
+    path = make_pptx(tmp_path / "a.pptx", ["one " + LONG, "", "three " + LONG])
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "one"), (3, "three")])}
+    assert all(w["code"] != "pages_missing" for w in split(cli("read", path, "--pages", "1-3", path_prefix=node_path, env=env))[0]["warnings"])
+    lost = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "one")])}
+    head = split(cli("read", path, "--pages", "1-3", path_prefix=node_path, env=lost))[0]
+    assert [w["pages"] for w in head["warnings"] if w["code"] == "pages_missing"] == [[3]]
+
+
+def test_needs_ocr_without_a_page_names_the_pages_asked_for(cli, tmp_path, node_path, fake_kordoc):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, None)
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[], warnings=[{"code": "NEEDS_OCR", "message": "글자 없음"}])}
+    head = split(cli("read", path, "--pages", "2", path_prefix=node_path, env=env))[0]
+    assert [w["pages"] for w in head["warnings"] if w["code"] == "NEEDS_OCR"] == [[2]]
+
+
+def test_an_hwp_page_rhwp_did_not_return_is_not_shown_as_read(cli, tmp_path, fake_rhwp):
+    path = hwp(tmp_path / "a.hwp", "본문 " + LONG)
+    env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1", "쪽2", "쪽3"]), "FAKE_RHWP_SKIP_MARKDOWN": "2"}
+    head, body = split(cli("read", path, "--pages", "1-3", path_prefix=fake_rhwp, env=env))
+    assert head["pages_returned"] == [1, 3] and "[p.2]" not in body
+
+
+def test_kordoc_corrupted_is_unreadable_even_with_ocr(cli, tmp_path, node_path, fake_kordoc):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG)
+    env = {"FAKE_KORDOC_RESULT": json.dumps({"success": False, "code": "CORRUPTED", "error": "broken"})}
+    for extra in ([], ["--ocr", "--pages", "1"]):
+        result = cli("read", path, *extra, path_prefix=node_path, env=env)
+        assert result.code == 3 and result.json["error"]["code"] == "corrupt", extra
+
+
+def test_image_cover_counts_overlaps_once_and_follows_a_moved_page_box(cli, tmp_path, node_path, fake_kordoc):
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "글")])}
+    # 180x180 drawn twice at one spot covers 6.7% of the page, not 13%.
+    twice = b.write_pdf_with_image(tmp_path / "두번.pdf", image_size=(180, 180), draws=2)
+    head = split(cli("read", twice, path_prefix=node_path, env=env))[0]
+    assert head["warnings"] == [] and head["image_pages"][0]["image_area"] == 0.07
+    # 216x216 covers 9.6%: it shows as 0.10 but stays under the threshold.
+    under = b.write_pdf_with_image(tmp_path / "아래.pdf", image_size=(216, 216))
+    assert split(cli("read", under, path_prefix=node_path, env=env))[0]["warnings"] == []
+    moved = b.write_pdf_with_image(tmp_path / "옮김.pdf", image_size=(300, 300), shift=1000)
+    head = split(cli("read", moved, path_prefix=node_path, env=env))[0]
+    assert [w["code"] for w in head["warnings"]] == ["images_not_in_text"] and head["image_pages"][0]["image_area"] == 0.19
+
+
+def test_warnings_cover_the_whole_read_not_only_the_chunk(cli, tmp_path, node_path, fake_kordoc):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, "b " + LONG, "c " + LONG)
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "x" * 100), (2, "y")])}
+    head = split(cli("read", path, "--pages", "1-3", "--max-chars", "10", path_prefix=node_path, env=env))[0]
+    assert head["pages_returned"] == [1]
+    assert [w["pages"] for w in head["warnings"] if w["code"] == "pages_missing"] == [[3]]
+
+
+def test_read_help_names_every_warning(cli):
+    text = cli("read", "--help").out
+    for code in ("images_not_in_text", "pages_missing", "page_count_differs", "empty_cells_with_images", "layout_suspect", "OCR_FAILED"):
+        assert code in text, code
+
+
+def test_a_scanned_page_left_out_is_still_missing(cli, tmp_path, node_path, fake_kordoc):
+    # A page with an image and no text is not blank: if the reader drops it, its content is absent.
+    scanned = b.write_pdf_with_image(tmp_path / "스캔.pdf", text="", image_size=(500, 600))
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[])}
+    head = split(cli("read", scanned, "--ocr", "--pages", "1", path_prefix=node_path, env=env))[0]
+    assert [w["pages"] for w in head["warnings"] if w["code"] == "pages_missing"] == [[1]]
+
+
+def test_image_cover_is_measured_against_the_crop_box(cli, tmp_path, node_path, fake_kordoc):
+    path = b.write_pdf_with_image(tmp_path / "잘림.pdf", image_size=(400, 400), crop_box=(50, 400, 450, 800))
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "글")])}
+    assert split(cli("read", path, path_prefix=node_path, env=env))[0]["image_pages"][0]["image_area"] == 1.0

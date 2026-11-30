@@ -18,12 +18,14 @@ _EMPHASIS = re.compile(r"\*\*|</?u>")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _SEPARATOR_CELL = re.compile(r":?-+:?")
 
-# Seongjin: a heuristic for tables whose values are images. It warns when the data rows (header row excluded) have this many empty cells and the page has images, and either the images cover a set share of the page or the table's cells are largely empty.
-# It fires on 89 of about 2,030 pages in 400 PDFs (4.4%). Images plus empty cells alone, without area or ratio, gives 128 pages; the 39 removed were mostly contact tables and small logos. It catches the body wash p.17, self-preferencing p.35 and National Growth Fund p.7. Re-measure when misses or false alarms build up.
+# Seongjin: a heuristic for tables whose values are images. It warns when the data rows (header row excluded) have this many empty cells and the page has images, and either the images cover a set share of the page or the table's cells are largely empty. It catches the body wash p.17, self-preferencing p.35 and National Growth Fund p.7.
+# Measured 2026-11-30 on 400 PDFs (2,347 pages) and 400 hwp/hwpx (2,252 pages) from the press corpus: it fires on 6.0% of PDF pages and 11.5% of hwp/hwpx pages, and on hwp/hwpx only 1 of 10 sampled hits had information missing from the text, because rhwp gives no image area and footer logos count as images. A rule that also needs the images to be large would fix that; rhwp would have to report image placement first.
 _EMPTY_CELLS_MIN = 2
 _IMAGE_AREA_MIN = 0.02
 _EMPTY_RATIO_MIN = 0.3
 _TABLE_ROWS_MIN = 3
+# Seongjin: a PDF page whose images cover this share of the page holds content the text lacks: 12 of 15 sampled pages had values, charts or text only in the images (the misses were photos with captions already in the text and a watermark). It fires on a further 11% of PDF pages. Raise it if those warnings start being ignored.
+_IMAGE_COVER_MIN = 0.10
 # Seongjin: a heuristic for pages where prose was taken for a two-column table. It warns when a table has at least this many rows and more than half its rows have both cells at least this long (6 pages in the same sample). It catches the case book p.27.
 _SENTENCE_TABLE_ROWS_MIN = 4
 _SENTENCE_CELL_CHARS = 20
@@ -33,6 +35,8 @@ _KORDOC_CODES_TO_REASON = {
     "ENCRYPTED": "encrypted",
     "DRM_PROTECTED": "encrypted",
     "EMPTY_INPUT": "not_a_document",
+    "CORRUPTED": "corrupt",
+    "NO_SECTIONS": "corrupt",
     "UNSUPPORTED_FORMAT": "unsupported",
     "DECOMPRESSION_BOMB": "too_large",
     "ZIP_BOMB": "too_large",
@@ -43,7 +47,11 @@ _KORDOC_CODES_TO_REASON = {
 _KORDOC_MESSAGES = {
     "NEEDS_OCR": "no text layer. Look with `image` or read with `--ocr --pages`",
     "SKIPPED_IMAGE": "the content of an image region did not come out as text. Look with `image`",
+    "OCR_FAILED": "OCR ran on these pages but found no text. Look with `image`",
 }
+# kordoc gives one code, OCR_FAILED, both to a page whose OCR could not run (a model download without network, a timeout) and to a page where OCR ran and found nothing. Only its message tells them apart; this phrase marks the second.
+_OCR_FOUND_NOTHING = "OCR \uacb0\uacfc \uc5c6\uc74c"  # kordoc's Korean for "OCR result: none", escaped as in kordoc's own bundle
+_OCR_HINT = "OCR could not run (the first use downloads the models and needs the network). Look at the pages with `image` instead"
 _DOCTOR_HINT = "Install it or check its state with `doctor --fix`"
 _REASON_TEXT = {
     "encrypted": "it is password-protected",
@@ -125,12 +133,16 @@ def _has_sentence_table(markdown: str) -> bool:
     return False
 
 
-def _heuristic_warnings(markdown_by_page: dict, images_by_page: dict, multi_column_pages=()) -> list:
+def _heuristic_warnings(markdown_by_page: dict, images_by_page: dict, multi_column_pages=(), covered_pages=()) -> list:
+    """covered_pages: pdf pages whose images cover at least _IMAGE_COVER_MIN of the page (measured unrounded by the pdf unit)."""
     empty_pages = sorted(page for page, text in markdown_by_page.items() if _values_may_be_pictures(text, images_by_page.get(page)))
     layout_pages = sorted({*multi_column_pages, *(page for page, text in markdown_by_page.items() if _has_sentence_table(text))})
     warnings = []
     if empty_pages:
         warnings.append(_warning("empty_cells_with_images", empty_pages, "the page has images and a table with empty cells. The values may be images; look with `image`"))
+    covered = sorted(page for page in covered_pages if page in markdown_by_page and page not in empty_pages)
+    if covered:
+        warnings.append(_warning("images_not_in_text", covered, "images cover at least 10% of these pages; tables, charts or text inside them may be missing from the text. Look with `image`"))
     if layout_pages:
         warnings.append(_warning("layout_suspect", layout_pages, "columns or a two-page spread may have been taken for a table, or the reading order is mixed. Look with `--no-tables` or `image`"))
     return warnings
@@ -154,23 +166,67 @@ def _kordoc_warnings(raw: list, pages_read=()) -> list:
     return list(merged.values())
 
 
-def _same_name_pdf(path: str) -> str | None:
+def _missing_pages(requested, returned, blank=lambda pages: set()) -> list:
+    """Pages asked for that the reader did not return at all. A page returned with empty text is not missing, and neither is one the file itself shows blank (blank(pages) names those; kordoc leaves them out of an explicit request)."""
+    missing = set(requested) - set(returned)
+    if missing:
+        missing -= blank(missing)
+    missing = sorted(missing)
+    if not missing:
+        return []
+    return [_warning("pages_missing", missing, "the reader returned nothing for these pages, so their text is absent. Look with `image` or read them again with `--pages`")]
+
+
+def _same_name_pdfs(path: str) -> list:
     folder, name = os.path.split(path)
     stem = normalize.document_stem(name)
     try:
         names = os.listdir(folder or os.curdir)
     except OSError:
-        return None
-    for other in sorted(names):
-        if other != name and other.lower().endswith(".pdf") and normalize.document_stem(other) == stem:
-            return os.path.join(folder, other)
-    return None
+        return []
+    return [os.path.join(folder, other) for other in sorted(names) if other != name and other.lower().endswith(".pdf") and normalize.document_stem(other) == stem]
+
+
+def _page_count_warning(path: str, count: int) -> list:
+    """Compare rhwp's page count with the one same-named PDF, when there is exactly one and it opens."""
+    twins = _same_name_pdfs(path)
+    if len(twins) != 1:
+        return []
+    try:
+        twin_count = pdf.page_count(twins[0])
+    except (pdf.DocumentError, OSError):  # a dangling link, a folder, a file gone since the listing: no comparison
+        return []
+    if twin_count == count:
+        return []
+    message = f"rhwp lays this file out in {count} pages but the same-named PDF has {twin_count}, so page numbers here and in the PDF drift apart. Cite pages from the PDF, or check with `image`"
+    return [_warning("page_count_differs", [], message)]
 
 
 def _check_pages(pages, count: int) -> None:
     beyond = [page for page in pages if page > count]
     if beyond:
         raise UsageProblem(f"--pages is out of range: {beyond[0]}. This document's page count is {count}")
+
+
+def _blank_pdf_pages(path: str):
+    def blank(pages) -> set:
+        try:
+            return pdf.blank_pages(path, sorted(pages))
+        except pdf.DocumentError:
+            return set()
+
+    return blank
+
+
+def _blank_slides(path: str):
+    def blank(pages) -> set:
+        try:
+            texts = ooxml.pptx_slides(path).texts
+        except ooxml.DocumentError:
+            return set()
+        return {page for page in pages if page <= len(texts) and not texts[page - 1].strip()}
+
+    return blank
 
 
 def _kordoc_parse(path: str, options: dict, *, timeout: float = kordoc.DEFAULT_TIMEOUT) -> kordoc.Parsed:
@@ -228,12 +284,18 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     try:
         parsed = _kordoc_parse(path, options, timeout=timeout)
     except kordoc.ParseFailure as failure:
+        if failure.code == "MISSING_DEPENDENCY":
+            raise ToolUnavailable(f"kordoc is missing a part it needs: {failure.message}. {_DOCTOR_HINT}") from failure
+        if ocr and failure.code not in _KORDOC_CODES_TO_REASON:
+            raise ToolUnavailable(f"{_OCR_HINT}: {failure.code}: {failure.message}") from failure
         if failure.code != "IMAGE_BASED_PDF":
             raise _failure_reason(failure) from failure
         # A PDF without a text layer is not unreadable; it is a document to look at as images.
         selected = list(pages) if pages else list(range(1, count + 1))
         warning = _warning("NEEDS_OCR", selected, "no text layer. Look with `image` or read with `--ocr --pages`")
         return _Assembled("pdf", count, "physical", "", {}, {}, [warning], {})
+    if ocr:
+        _raise_if_ocr_did_not_run(parsed.warnings)
     markdown = {number: clean_markdown(text) for number, text in parsed.pages}
     raw_markdown = dict(parsed.pages)
     text, spans = _join_pages(markdown)
@@ -242,10 +304,21 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     except pdf.DocumentError as error:
         raise _unreadable(error.reason) from error
     images = {page: {"images": layout.images, "image_area": layout.image_area} for page, layout in layouts.items() if layout.images}
+    covered = {page for page, layout in layouts.items() if layout.image_cover >= _IMAGE_COVER_MIN}
     multi_column = [page for page, layout in layouts.items() if layout.multi_column]
-    warnings = _heuristic_warnings(raw_markdown, images, multi_column)
-    warnings += _kordoc_warnings(parsed.warnings, raw_markdown)
+    warnings = _heuristic_warnings(raw_markdown, images, multi_column, covered)
+    requested = list(pages) if pages else list(range(1, count + 1))
+    warnings += _kordoc_warnings(parsed.warnings, requested)
+    warnings += _missing_pages(requested, raw_markdown, _blank_pdf_pages(path))
     return _Assembled("pdf", count, "physical", text, spans, images, warnings, {})
+
+
+def _raise_if_ocr_did_not_run(warnings) -> None:
+    """Exit 4 rather than return text missing pages that were never recognised. A page OCR ran on and found empty stays a warning."""
+    failed = [item for item in warnings if item.get("code") == "OCR_FAILED" and _OCR_FOUND_NOTHING not in (item.get("message") or "")]
+    if failed:
+        causes = "; ".join(item.get("message") or "no message" for item in failed)
+        raise ToolUnavailable(f"{_OCR_HINT}. kordoc said: {causes}")
 
 
 def _validate_by_extract(path: str) -> None:
@@ -275,11 +348,13 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
             found = rhwp.markdown_pages(path, binary, pages)
         except rhwp.ToolError as error:
             raise ToolUnavailable(f"rhwp failed: {error}. {_DOCTOR_HINT}") from error
-        raw = {page: found.pages.get(page, "") for page in pages}
+        raw = {page: found.pages[page] for page in pages if page in found.pages}
         text, spans = _join_pages({page: clean_markdown(value) for page, value in raw.items()})
         images = _image_counts(raw)
         warnings = [_warning("table_may_span_pages", list(pages), "a table spanning pages may appear whole on each page")]
         warnings += _heuristic_warnings(raw, images)
+        warnings += _missing_pages(pages, found.pages)
+        warnings += _page_count_warning(path, count)
         return _Assembled(kind, count, "estimated", text, spans, images, warnings, {})
     try:
         parsed = _kordoc_parse(path, {})
@@ -295,6 +370,7 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
     except rhwp.ToolError as error:
         warnings.append(_warning("page_count_unavailable", [], f"the page count and pages with images are unknown: {error}. {_DOCTOR_HINT}"))
         return _Assembled(kind, None, "none", text, {}, None, warnings, {})
+    warnings += _page_count_warning(path, found.page_count)
     return _Assembled(kind, found.page_count, "estimated", text, {}, _image_counts(found.pages), warnings, {})
 
 
@@ -323,7 +399,9 @@ def _read_pptx(path: str, pages) -> _Assembled:
     raw = dict(parsed.pages)
     text, spans = _join_pages({page: clean_markdown(value) for page, value in raw.items()})
     images = _image_counts(raw)
-    warnings = _heuristic_warnings(raw, images) + _kordoc_warnings(parsed.warnings, raw)
+    requested = list(pages) if pages else list(range(1, count + 1))
+    warnings = _heuristic_warnings(raw, images) + _kordoc_warnings(parsed.warnings, requested)
+    warnings += _missing_pages(requested, raw, _blank_slides(path))
     return _Assembled("pptx", count, "slide", text, spans, images, warnings, {})
 
 
@@ -447,7 +525,7 @@ def _finish(path: str, assembled: _Assembled, offset: int, max_chars: int) -> Re
         **assembled.extra,
     }
     if assembled.kind != "pdf":
-        twin = _same_name_pdf(path)
-        if twin:
-            header["pdf"] = twin
+        twins = _same_name_pdfs(path)
+        if twins:
+            header["pdf"] = twins[0]
     return Reading(header, chunk)

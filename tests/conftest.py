@@ -90,7 +90,10 @@ if args[:1] == ["export-markdown"]:
     source = os.path.basename(args[1]).rsplit(".", 1)[0]
     chosen = [int(args[args.index("-p") + 1])] if "-p" in args else list(range(len(pages)))
     entries = []
+    skipped = {{int(n) - 1 for n in os.environ.get("FAKE_RHWP_SKIP_MARKDOWN", "").split(",") if n}}
     for page in chosen:
+        if page in skipped:
+            continue
         target = os.path.join(out, f"{{source}}_{{page + 1:03}}.md")
         open(target, "w", encoding="utf-8").write(pages[page])
         entries.append({{"page": page, "path": target}})
