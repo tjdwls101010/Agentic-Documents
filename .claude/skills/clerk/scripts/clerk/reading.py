@@ -18,12 +18,14 @@ _EMPHASIS = re.compile(r"\*\*|</?u>")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _SEPARATOR_CELL = re.compile(r":?-+:?")
 
-# Seongjin: a heuristic for tables whose values are images. It warns when the data rows (header row excluded) have this many empty cells and the page has images, and either the images cover a set share of the page or the table's cells are largely empty.
-# It fires on 89 of about 2,030 pages in 400 PDFs (4.4%). Images plus empty cells alone, without area or ratio, gives 128 pages; the 39 removed were mostly contact tables and small logos. It catches the body wash p.17, self-preferencing p.35 and National Growth Fund p.7. Re-measure when misses or false alarms build up.
+# Seongjin: a heuristic for tables whose values are images. It warns when the data rows (header row excluded) have this many empty cells and the page has images, and either the images cover a set share of the page or the table's cells are largely empty. It catches the body wash p.17, self-preferencing p.35 and National Growth Fund p.7.
+# Measured 2026-11-30 on 400 PDFs (2,347 pages) and 400 hwp/hwpx (2,252 pages) from the press corpus: it fires on 6.0% of PDF pages and 11.5% of hwp/hwpx pages, and on hwp/hwpx only 1 of 10 sampled hits had information missing from the text, because rhwp gives no image area and footer logos count as images. A rule that also needs the images to be large would fix that; rhwp would have to report image placement first.
 _EMPTY_CELLS_MIN = 2
 _IMAGE_AREA_MIN = 0.02
 _EMPTY_RATIO_MIN = 0.3
 _TABLE_ROWS_MIN = 3
+# Seongjin: a PDF page whose images cover this share of the page holds content the text lacks: 12 of 15 sampled pages had values, charts or text only in the images (the misses were photos with captions already in the text and a watermark). It fires on a further 11% of PDF pages. Raise it if those warnings start being ignored.
+_IMAGE_COVER_MIN = 0.10
 # Seongjin: a heuristic for pages where prose was taken for a two-column table. It warns when a table has at least this many rows and more than half its rows have both cells at least this long (6 pages in the same sample). It catches the case book p.27.
 _SENTENCE_TABLE_ROWS_MIN = 4
 _SENTENCE_CELL_CHARS = 20
@@ -135,6 +137,9 @@ def _heuristic_warnings(markdown_by_page: dict, images_by_page: dict, multi_colu
     warnings = []
     if empty_pages:
         warnings.append(_warning("empty_cells_with_images", empty_pages, "the page has images and a table with empty cells. The values may be images; look with `image`"))
+    covered_pages = sorted(page for page, entry in images_by_page.items() if page in markdown_by_page and page not in empty_pages and (entry.get("image_area") or 0) >= _IMAGE_COVER_MIN)
+    if covered_pages:
+        warnings.append(_warning("images_not_in_text", covered_pages, "images cover at least 10% of these pages, and tables, charts or text inside them are not in the text. Look with `image`"))
     if layout_pages:
         warnings.append(_warning("layout_suspect", layout_pages, "columns or a two-page spread may have been taken for a table, or the reading order is mixed. Look with `--no-tables` or `image`"))
     return warnings

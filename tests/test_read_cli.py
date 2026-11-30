@@ -166,6 +166,23 @@ def test_small_icons_in_a_mostly_empty_table_still_warn(cli, tmp_path, node_path
     assert [w["code"] for w in split(cli("read", icons, path_prefix=node_path, env=env))[0]["warnings"]] == ["empty_cells_with_images"]
 
 
+def test_pdf_page_mostly_covered_by_images_says_their_content_is_not_in_the_text(cli, tmp_path, node_path, fake_kordoc):
+    # The AML plan PDF p.3: its tables are pictures (66,998 only in a chart), so the text has no table and no empty cell to point at.
+    big = b.write_pdf_with_image(tmp_path / "큰그림.pdf", image_size=(300, 300))
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "글 ![image](a.png)")])}
+    head = split(cli("read", big, path_prefix=node_path, env=env))[0]
+    warning = [w for w in head["warnings"] if w["code"] == "images_not_in_text"]
+    assert len(warning) == 1 and warning[0]["pages"] == [1] and "image" in warning[0]["message"]
+    small = b.write_pdf_with_image(tmp_path / "작은그림.pdf", image_size=(150, 150))
+    assert split(cli("read", small, path_prefix=node_path, env=env))[0]["warnings"] == []
+
+
+def test_a_page_already_warned_for_empty_cells_is_not_warned_twice(cli, tmp_path, node_path, fake_kordoc):
+    big = b.write_pdf_with_image(tmp_path / "큰그림.pdf", image_size=(300, 300))
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, ICON_TABLE)])}
+    assert [w["code"] for w in split(cli("read", big, path_prefix=node_path, env=env))[0]["warnings"]] == ["empty_cells_with_images"]
+
+
 SENTENCE = "이 칸은 표로 오인된 문장의 한 조각으로 충분히 길다"
 
 
