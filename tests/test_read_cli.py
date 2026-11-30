@@ -216,6 +216,29 @@ def test_kordoc_warnings_are_moved_and_hidden_filter_is_dropped(cli, tmp_path, n
     assert codes["SKIPPED_IMAGE"]["pages"] == [1, 2]
 
 
+def test_ocr_that_could_not_run_is_exit_4_with_the_cause(cli, tmp_path, node_path, fake_kordoc):
+    # The real case: the OCR model download failed in a sandbox without network, and read still exited 0.
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, None)
+    failed = [{"code": "OCR_FAILED", "message": "페이지 2 OCR 실패: fetch failed", "page": 2}]
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "글"), (2, "")], warnings=failed)}
+    result = cli("read", path, "--ocr", "--pages", "1-2", path_prefix=node_path, env=env)
+    assert result.code == 4 and result.out == ""
+    assert "fetch failed" in result.err and "image" in result.err
+    refused = {"FAKE_KORDOC_RESULT": json.dumps({"success": False, "code": "OCR_ENGINE_ERROR", "error": "model load failed"})}
+    result = cli("read", path, "--ocr", "--pages", "2", path_prefix=node_path, env=refused)
+    assert result.code == 4 and result.out == "" and "model load failed" in result.err
+
+
+def test_ocr_that_ran_and_found_no_text_is_a_warning(cli, tmp_path, node_path, fake_kordoc):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG, None)
+    empty = [{"code": "OCR_FAILED", "message": "페이지 2 OCR 결과 없음", "page": 2}]
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "글"), (2, "")], warnings=empty)}
+    result = cli("read", path, "--ocr", "--pages", "1-2", path_prefix=node_path, env=env)
+    assert result.code == 0
+    warning = next(w for w in split(result)[0]["warnings"] if w["code"] == "OCR_FAILED")
+    assert warning["pages"] == [2] and "no text" in warning["message"] and "image" in warning["message"]
+
+
 def test_kordoc_ocr_messages_only_suggest_what_can_run(cli, tmp_path, node_path, fake_kordoc):
     # The real kordoc message names only `--ocr`, and calling that alone exits with 2 (reproduced in independent review).
     warnings = [

@@ -103,7 +103,7 @@ tests/  corpus_check/  pyproject.toml   # 레포 루트, 스킬이 import하지 
 **`read FILE`**
 - `--pages all`(read 전용이고 `image`는 숫자만 받는다): 쪽이 있는 형식(pdf·hwp·hwpx·pptx·xlsx)이면 1..page_count로 풀린다. docx와 HWP 3.x·hml·xls(kordoc 예외 경로)는 종료 2다. hwp·hwpx는 `rhwp.markdown_pages(…, pages=None)` 한 번으로 읽고 `[p.N]`을 붙인다. xlsx는 시트 머리가 지금 그대로다. `--ocr`과 함께 쓸 수 있다(쪽당 비용은 도움말에 있다). 문자 이어 읽기(`--offset`)는 지금 규칙 그대로다.
 - `--values-only`(xlsx 전용, 다른 형식은 종료 2): 칸마다 표시값만 낸다. 캐시가 없는 수식 칸은 빈 칸이다. `stale_formula_cache` 경고는 유지한다.
-- `--ocr` 실패: kordoc 응답의 실패든 경고의 `OCR_FAILED`든 종료 4로 끝내고 stdout을 비운다. stderr는 원인(네트워크·모델 내려받기 등 kordoc 메시지)을 말하고 `image`를 권한다.
+- `--ocr` 실패: kordoc 응답의 실패든 경고의 `OCR_FAILED`든 종료 4로 끝내고 stdout을 비운다. stderr는 원인(네트워크·모델 내려받기 등 kordoc 메시지)을 말하고 `image`를 권한다. (구현 중 고침: kordoc은 OCR이 돌지 못한 쪽과 돌았지만 글을 못 찾은 쪽("OCR 결과 없음")에 같은 코드 OCR_FAILED를 쓴다. 뒤의 것까지 종료 4로 하면 빈 쪽 하나가 다른 쪽의 OCR 글을 모두 버리므로, 메시지로 갈라 뒤의 것은 영어 문구의 경고로 남긴다. 응답 실패는 대상 파일을 못 읽는 사유 코드가 아니면 종료 4다.)
 - 새 경고 `page_count_differs`: hwp·hwpx를 읽을 때, rhwp 쪽 수를 알고 지금의 `_same_name_pdf`가 같은 폴더·같은 줄기의 PDF를 정확히 하나 찾았고, pdfium으로 연 그 PDF의 쪽 수가 다르면 낸다. message에 두 쪽 수를 적고, PDF 쪽으로 인용하거나 `image`로 확인하라고 말한다. PDF가 없거나, 여럿이거나, 못 읽으면 내지 않는다. 쪽 수가 같다고 쪽이 대응한다는 뜻은 아니라고 도움말에 적는다.
 - 새 경고 `pages_missing`: 요청한 쪽 집합에서 백엔드가 돌려준 쪽 번호(kordoc `pages[].pageNumber`, rhwp 매니페스트 `pages`)를 뺀 것이다. 문자 이어 읽기로 자르기 전에 계산한다. 빈 글로 돌아온 쪽은 빠진 쪽이 아니다.
 - `empty_cells_with_images` 조건(쪽마다): 지금 조건(`reading.py` 108~115행: 빈 칸 수 ≥ 2이고 그 쪽에 그림 항목이 있으며, image_area가 없거나 ≥ 0.02이거나 빈 칸 비율 ≥ 0.3) **또는** 새 조건이다. 새 조건은 (그 쪽의 어떤 표에 데이터 행의 빈 칸이 하나 이상 있다) **그리고** (hwp·hwpx 쪽 지정 읽기라면 그 표의 행 안이나 표 바로 뒤의 첫 비어 있지 않은 줄에 그림 표지가 있다, pdf라면 그 쪽 image_area ≥ 0.10이다). hwp·hwpx의 쪽 지정 없는 전체 읽기(kordoc)는 쪽 대응이 없어 경고하지 않는다. `--pages all`로 읽으면 경고가 붙는다고 도움말에 적는다.

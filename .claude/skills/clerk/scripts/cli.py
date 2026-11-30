@@ -195,7 +195,7 @@ Exit codes:
 0: success.
 2: usage error (missing path, --pages out of range (the message gives the page count), --pages on a format without pages, a non-target file, --no-tables or --ocr outside pdf, --ocr without --pages).
 3: the target file cannot be read. stdout is {"error": {"code", "message"}} and code is one of encrypted, distribution, corrupt, not_a_document, unsupported, too_large, io.
-4: a required tool is missing or failed. The message points to `doctor --fix`.
+4: a required tool is missing or failed. The message points to `doctor --fix`. With --ocr, also when OCR could not run on a page (stdout stays empty and the message gives kordoc's cause); a page OCR ran on and found empty is an OCR_FAILED warning instead.
 130: interrupted.
 """
 

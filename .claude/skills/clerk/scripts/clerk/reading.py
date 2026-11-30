@@ -43,7 +43,11 @@ _KORDOC_CODES_TO_REASON = {
 _KORDOC_MESSAGES = {
     "NEEDS_OCR": "no text layer. Look with `image` or read with `--ocr --pages`",
     "SKIPPED_IMAGE": "the content of an image region did not come out as text. Look with `image`",
+    "OCR_FAILED": "OCR ran on these pages but found no text. Look with `image`",
 }
+# kordoc gives one code, OCR_FAILED, both to a page whose OCR could not run (a model download without network, a timeout) and to a page where OCR ran and found nothing. Only its message tells them apart; this phrase marks the second.
+_OCR_FOUND_NOTHING = "OCR \uacb0\uacfc \uc5c6\uc74c"  # kordoc's Korean for "OCR result: none", escaped as in kordoc's own bundle
+_OCR_HINT = "OCR could not run (the first use downloads the models and needs the network). Look at the pages with `image` instead"
 _DOCTOR_HINT = "Install it or check its state with `doctor --fix`"
 _REASON_TEXT = {
     "encrypted": "it is password-protected",
@@ -248,12 +252,16 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     try:
         parsed = _kordoc_parse(path, options, timeout=timeout)
     except kordoc.ParseFailure as failure:
+        if ocr and failure.code not in _KORDOC_CODES_TO_REASON:
+            raise ToolUnavailable(f"{_OCR_HINT}: {failure.code}: {failure.message}") from failure
         if failure.code != "IMAGE_BASED_PDF":
             raise _failure_reason(failure) from failure
         # A PDF without a text layer is not unreadable; it is a document to look at as images.
         selected = list(pages) if pages else list(range(1, count + 1))
         warning = _warning("NEEDS_OCR", selected, "no text layer. Look with `image` or read with `--ocr --pages`")
         return _Assembled("pdf", count, "physical", "", {}, {}, [warning], {})
+    if ocr:
+        _raise_if_ocr_did_not_run(parsed.warnings)
     markdown = {number: clean_markdown(text) for number, text in parsed.pages}
     raw_markdown = dict(parsed.pages)
     text, spans = _join_pages(markdown)
@@ -267,6 +275,14 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     warnings += _kordoc_warnings(parsed.warnings, raw_markdown)
     warnings += _missing_pages(pages or range(1, count + 1), raw_markdown)
     return _Assembled("pdf", count, "physical", text, spans, images, warnings, {})
+
+
+def _raise_if_ocr_did_not_run(warnings) -> None:
+    """Exit 4 rather than return text missing pages that were never recognised. A page OCR ran on and found empty stays a warning."""
+    failed = [item for item in warnings if item.get("code") == "OCR_FAILED" and _OCR_FOUND_NOTHING not in (item.get("message") or "")]
+    if failed:
+        causes = "; ".join(item.get("message") or "no message" for item in failed)
+        raise ToolUnavailable(f"{_OCR_HINT}. kordoc said: {causes}")
 
 
 def _validate_by_extract(path: str) -> None:
