@@ -252,8 +252,8 @@ def _by_folder(documents: list) -> dict:
     return summary
 
 
-def _scan_all(paths, glob, query: Query):
-    discovery = scan.discover(paths, glob)
+def _scan_all(paths, globs, query: Query):
+    discovery = scan.discover(paths, globs)
     coverage = scan.Coverage()
     coverage.add_discovery(discovery)
     found_by_path = {}
@@ -264,17 +264,18 @@ def _scan_all(paths, glob, query: Query):
     return discovery, coverage, found_by_path
 
 
-def coverage_records(paths, glob, query: Query):
+def coverage_records(paths, globs, query: Query):
     """`--coverage-only`: yield coverage items without results and without limit."""
     validate(query)
-    _, coverage, _ = _scan_all(paths, glob, query)
+    _, coverage, _ = _scan_all(paths, globs, query)
     return coverage.records()
 
 
-def run(paths, glob, query: Query, *, limit: int = 20, offset: int = 0, max_chars: int = RESULTS_CHAR_LIMIT) -> dict:
+def run(paths, globs, query: Query, *, limit: int = 20, offset: int = 0, max_chars: int = RESULTS_CHAR_LIMIT) -> dict:
     validate(query)
+    globs = list(globs or ())  # read twice: for discovery and for the summary
     started = time.monotonic()
-    discovery, coverage, found_by_path = _scan_all(paths, glob, query)
+    discovery, coverage, found_by_path = _scan_all(paths, globs, query)
     documents = _build_documents(discovery.targets, found_by_path, query)
     notes = []
     window = documents[offset : offset + limit]
@@ -285,6 +286,7 @@ def run(paths, glob, query: Query, *, limit: int = 20, offset: int = 0, max_char
     results = [{key: value for key, value in document.items() if not key.startswith("_")} for document in picked]
     return {
         "summary": {
+            "globs": scan.parse_globs(globs)._asdict(),
             "query": query.text,
             "files_scanned": len(discovery.targets),
             "documents_hit": len(documents),

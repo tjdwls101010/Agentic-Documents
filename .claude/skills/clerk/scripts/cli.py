@@ -97,11 +97,14 @@ A plain query counts exact matches and spacing variants separately. Variants wit
 The match unit is the whole file for hwp, hwpx and docx, the page for pdf, the slide for pptx and the cell for xlsx. Words that cross a unit boundary are not found.
 A line break is a paragraph boundary and is not crossed. Only pdf line breaks are typeset lines and are crossed.
 Only text is seen. Text inside images is never found.
-Hidden files and folders are opened only when given directly as arguments. Symlinks are followed and the same real file is read once.
+
+Which files are read:
+Each PATH is a root; no PATH means the current folder. --glob is matched against a file's path relative to the root it was reached from (NFC, fnmatch, `*` also crosses `/`). A file reached from several roots or through symlinks is in scope if any of those paths is, is read once, and is reported under the smallest in-scope path whose name makes it a target (a `.txt` link to a PDF does not hide the PDF's own name), so the order of PATHs does not matter. Include and exclude globs are evaluated on each of those root-relative paths.
+Hidden files and folders, and Office lock files (`~$name.docx` and the like), are skipped inside folders and not counted. A file given directly as a PATH is read even when hidden or a lock file; --glob still applies to it, matched against its name. Symlinks are followed, and a folder reached by several paths is walked under each of them.
 The format is decided by content (an HWP named `.hwpx` is still read). Known non-targets (zip, doc, images, plain text, etc.) are not opened.
 
 Output (one JSON document):
-summary: query, files_scanned, documents_hit, exact_documents, spacing_only_documents, filename_only_documents, seconds, by_folder (documents per folder directly under the root), returned, next_offset, notes.
+summary: globs ({include, exclude} as applied), query, files_scanned, documents_hit, exact_documents, spacing_only_documents, filename_only_documents, seconds, by_folder (documents per folder directly under the root), returned, next_offset, notes.
 results[]: in rank order. document (name of the group of same-named files in one folder), filename_match (the name matched; listed even with 0 in the text), files, other_files (paths of files in the group that did not match), snippets.
 files[]: path, kind, exact, spacing_variants, pages or cells (see below), page_basis.
   exact: number of exact matches, where a space in the query matches any run of spaces.
@@ -132,8 +135,8 @@ For combinations `search` does not offer (another regex tool, two words on one l
 _TEXT_HELP = """Stream the extracted text. Use it to pipe into `rg` or `awk` for combinations `search` does not offer.
 
 Which files are read:
-Each PATH is a root; no PATH means the current folder. --glob matches the path relative to the root with fnmatch, and `*` also crosses `/`.
-Hidden files and folders are opened only when given directly as arguments. Symlinks are followed and the same real file is read once.
+Each PATH is a root; no PATH means the current folder. --glob is matched against a file's path relative to the root it was reached from (NFC, fnmatch, `*` also crosses `/`). A file reached from several roots or through symlinks is in scope if any of those paths is, is read once, and is reported under the smallest in-scope path whose name makes it a target (a `.txt` link to a PDF does not hide the PDF's own name), so the order of PATHs does not matter. Include and exclude globs are evaluated on each of those root-relative paths.
+Hidden files and folders, and Office lock files (`~$name.docx` and the like), are skipped inside folders and not counted. A file given directly as a PATH is read even when hidden or a lock file; --glob still applies to it, matched against its name. Symlinks are followed, and a folder reached by several paths is walked under each of them.
 The format is decided by content (an HWP named `.hwpx` is still read). Known non-targets (zip, doc, images, plain text, etc.) are not opened.
 
 Output (stdout, one record per line):
@@ -240,7 +243,7 @@ def _build_parser():
     search.add_argument("paths", metavar="PATH", nargs="*", help="files or folders. Defaults to the current folder. A missing path exits with 2")
     search.add_argument("--and", dest="ands", metavar="Q", action="append", default=[], help="words that must also be in the same file's text. Repeatable. Matched the same way as the main query; counts and pages use the main query only. When given, file names are not matched")
     search.add_argument("--regex", action="store_true", help="treat QUERY and --and as Python regular expressions. Matched against the folded text with re.M; the query is not folded. Every match counts as exact")
-    search.add_argument("--glob", metavar="G", help="match the path relative to the root with fnmatch (`*` also crosses `/`)")
+    search.add_argument("--glob", metavar="G", action="append", default=[], help="match the path relative to the root with fnmatch (`*` also crosses `/`). Repeatable: a file is in scope if it matches any glob not starting with `!` (or there are none) and no glob starting with `!`. A leading `\\!` stands for a literal `!`")
     search.add_argument("--limit", type=_positive, default=20, help="documents per call (default 20)")
     search.add_argument("--offset", type=_non_negative, default=0, help="documents to skip (default 0). Pass next_offset as is")
     search.add_argument("--max-chars", type=_positive, default=20000, help="character limit for the results part (default 20000)")
@@ -264,7 +267,7 @@ def _build_parser():
 
     text = commands.add_parser("text", help="stream the extracted text", description=_TEXT_HELP, formatter_class=_formatter)
     text.add_argument("paths", metavar="PATH", nargs="*", help="files or folders. Defaults to the current folder")
-    text.add_argument("--glob", metavar="G", help="match the path relative to the root with fnmatch (`*` also crosses `/`)")
+    text.add_argument("--glob", metavar="G", action="append", default=[], help="match the path relative to the root with fnmatch (`*` also crosses `/`). Repeatable: a file is in scope if it matches any glob not starting with `!` (or there are none) and no glob starting with `!`. A leading `\\!` stands for a literal `!`")
 
     doctor = commands.add_parser("doctor", help="report and install the required tools", description=_DOCTOR_HELP, formatter_class=_formatter)
     doctor.add_argument("--fix", action="store_true", help="install the pinned version of any tool that is missing or of another version. Needs the network")
