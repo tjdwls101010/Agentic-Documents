@@ -313,6 +313,7 @@ _DECIMALS = re.compile(r"\.(0+)")
 _ZERO_PADDED = re.compile(r"(0{2,})(?:\.0+)?")
 _MASK = re.compile(r"([(\-]?)(0+)(\.0+)?(\)?)")
 _QUOTED = re.compile(r'"([^"]*)"')
+_BRACKETED = re.compile(r"\[[^\]]*\]")
 
 
 def _plain_number(value) -> str:
@@ -357,13 +358,16 @@ def _zero_padded(value, number_format: str) -> str | None:
     Excel picks the section by sign (positive;negative;zero), rounds half away from zero, and puts a minus sign before a negative value only when the chosen section has none of its own.
     """
     sections = number_format.split(";")
-    if not _ZERO_PADDED.fullmatch(sections[0].strip()):
+    if not _ZERO_PADDED.fullmatch(_BRACKETED.sub("", sections[0]).strip()):
         return None
     section, negative_section = sections[0].strip(), False
     if value < 0 and len(sections) >= 2 and sections[1].strip() != "@":
-        section, negative_section = sections[1].strip(), True
+        section, negative_section = sections[1], True
     elif value == 0 and len(sections) >= 3 and sections[2].strip() != "@":
-        section = sections[2].strip()
+        section = sections[2]
+    section = _BRACKETED.sub("", section).strip()  # colours and conditions such as [Red] do not change the digits
+    if not section:
+        return ""  # an empty section shows nothing
     literal = _QUOTED.fullmatch(section)
     if literal:
         return literal.group(1)

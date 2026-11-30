@@ -498,11 +498,11 @@ def test_xlsx_zero_padded_formats_round_like_excel_and_follow_their_sections(tmp
 
     workbook = openpyxl.Workbook()
     sheet = workbook.active
-    cases = [("A1", 0.5, "00", "01"), ("A2", 2.675, "00.00", "02.68"), ("A3", 1e30, "00.00", "1000000000000000000000000000000.00"), ("A4", -0.004, "00.00", "-00.00"), ("A5", -7, "0000;(0000)", "(0007)"), ("A6", 0, '0000;-0000;"zero"', "zero"), ("A7", 7, "0000;@", "0007"), ("A8", -7, "0000;-0000", "-0007")]
+    cases = [("A1", 0.5, "00", "01"), ("A2", 2.675, "00.00", "02.68"), ("A3", 1e30, "00.00", "1000000000000000000000000000000.00"), ("A4", -0.004, "00.00", "-00.00"), ("A5", -7, "0000;(0000)", "(0007)"), ("A6", 0, '0000;-0000;"zero"', "zero"), ("A7", 7, "0000;@", "0007"), ("A8", -7, "0000;-0000", "-0007"), ("A9", -7, "0000;[Red]-0000", "-0007"), ("A10", -7, "[Blue]0000;[Red]0000", "0007"), ("A11", -7, "0000;", "")]
     for address, value, number_format, _ in cases:
         sheet[address] = value
         sheet[address].number_format = number_format
     workbook.save(tmp_path / "codes.xlsx")
     found = cells(extract.extract(tmp_path / "codes.xlsx"))
     for address, _, _, shown in cases:
-        assert found[f"1:Sheet!{address}"].split(" [value")[0] == shown, address
+        assert found.get(f"1:Sheet!{address}", "").split("[value")[0].strip() == shown, address

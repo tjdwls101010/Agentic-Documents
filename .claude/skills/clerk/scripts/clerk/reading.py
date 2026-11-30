@@ -211,7 +211,7 @@ def _check_pages(pages, count: int) -> None:
 def _blank_pdf_pages(path: str):
     def blank(pages) -> set:
         try:
-            return set(pdf.read_pages(path).image_only) & set(pages)
+            return pdf.blank_pages(path, sorted(pages))
         except pdf.DocumentError:
             return set()
 

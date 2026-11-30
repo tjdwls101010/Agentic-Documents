@@ -679,3 +679,17 @@ def test_read_help_names_every_warning(cli):
     text = cli("read", "--help").out
     for code in ("images_not_in_text", "pages_missing", "page_count_differs", "empty_cells_with_images", "layout_suspect", "OCR_FAILED"):
         assert code in text, code
+
+
+def test_a_scanned_page_left_out_is_still_missing(cli, tmp_path, node_path, fake_kordoc):
+    # A page with an image and no text is not blank: if the reader drops it, its content is absent.
+    scanned = b.write_pdf_with_image(tmp_path / "스캔.pdf", text="", image_size=(500, 600))
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[])}
+    head = split(cli("read", scanned, "--ocr", "--pages", "1", path_prefix=node_path, env=env))[0]
+    assert [w["pages"] for w in head["warnings"] if w["code"] == "pages_missing"] == [[1]]
+
+
+def test_image_cover_is_measured_against_the_crop_box(cli, tmp_path, node_path, fake_kordoc):
+    path = b.write_pdf_with_image(tmp_path / "잘림.pdf", image_size=(400, 400), crop_box=(50, 400, 450, 800))
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "글")])}
+    assert split(cli("read", path, path_prefix=node_path, env=env))[0]["image_pages"][0]["image_area"] == 1.0

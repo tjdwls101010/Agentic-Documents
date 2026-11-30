@@ -140,7 +140,10 @@ def _layout_of(page) -> PageLayout:
 
     width, height = page.get_size()
     try:
-        page_left, page_bottom, page_right, page_top = page.get_mediabox()
+        # The visible page is the CropBox (pdfium falls back to the MediaBox), within the MediaBox.
+        media, crop = page.get_mediabox(), page.get_cropbox()
+        page_left, page_bottom = max(media[0], crop[0]), max(media[1], crop[1])
+        page_right, page_top = min(media[2], crop[2]), min(media[3], crop[3])
     except Exception:  # no usable box: assume the page starts at the origin
         page_left, page_bottom, page_right, page_top = 0.0, 0.0, width, height
     objects = list(page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=5))
@@ -161,6 +164,31 @@ def _layout_of(page) -> PageLayout:
     finally:
         textpage.close()
     return PageLayout(len(objects), round(cover, 2), _is_multi_column(segments, width, height), cover)
+
+
+def blank_pages(path, pages) -> set:
+    """Of the given page numbers (from 1), those with neither text nor image objects: truly empty pages, unlike scanned ones."""
+    import pypdfium2
+    from pypdfium2 import raw
+
+    document = _open(path)
+    try:
+        blank = set()
+        for number in pages:
+            if sum(not c.isspace() for c in _page_text(document, number - 1)) >= IMAGE_ONLY_BELOW:
+                continue
+            try:
+                page = document[number - 1]
+            except pypdfium2.PdfiumError:
+                continue
+            try:
+                if not any(True for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=5)):
+                    blank.add(number)
+            finally:
+                page.close()
+        return blank
+    finally:
+        document.close()
 
 
 def page_layouts(path, pages) -> dict:
