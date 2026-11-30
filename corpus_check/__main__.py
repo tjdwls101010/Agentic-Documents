@@ -317,6 +317,7 @@ QUALITY = [
     ("National Growth Fund p.7 Infineon's country", ("260211_본격", "별첨2", ".pdf"), 7, "empty_cells_with_images", None),
     ("case book p.27 wrong contact details", ("260526_2025년", "2025 개인정보 분쟁조정 사례집.pdf"), 27, "layout_suspect", "보기 어렵다"),
     ("humidifier p.20 section of the cleaning table", ("251030_가습기", ".pdf"), 20, "layout_suspect", "제품 세척 시 주의사항"),
+    ("AML plan p.3 chart value 2025 = 66,998", ("260205_", "자금세탁방지 주요 업무 수행계획.pdf"), 3, "images_not_in_text", None),
 ]
 
 
