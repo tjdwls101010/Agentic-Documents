@@ -149,11 +149,11 @@ def install() -> None:
     if npm is None:
         raise ToolError("npm is not installed. Install Node.js")
     root = installed_root()
-    try:
-        root.mkdir(parents=True, exist_ok=True)
-        _npm_cache().mkdir(parents=True, exist_ok=True)
-    except OSError as error:
-        raise ToolError(f"cannot write kordoc to {root}: {error}") from error
+    for folder in (root, _npm_cache()):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise ToolError(f"cannot create {folder} to install kordoc: {error}") from error
     environment = {**os.environ, "npm_config_cache": str(_npm_cache())}
     try:
         completed = _communicate([npm, "install", "--prefix", str(root), f"kordoc@{VERSION}", "--no-audit", "--no-fund"], input_text=None, timeout=_INSTALL_TIMEOUT, env=environment)

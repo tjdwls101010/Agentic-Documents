@@ -220,7 +220,7 @@ Exit codes:
 130: interrupted.
 """
 
-_DOCTOR_HELP = """Report the state of rhwp, Node, kordoc and the OCR models. --fix installs the pinned versions and leaves what already matches untouched.
+_DOCTOR_HELP = """Report the state of rhwp, Node, kordoc and the OCR models. --fix installs the pinned versions, leaves tools that already match untouched, and rewrites README.txt in the cache folder.
 
 Where they are needed: rhwp 0.8.7 for hwp and hwpx pages, page reads and page images. Node and kordoc 4.24.43 for reading pdf, docx and pptx and for whole-file hwp and hwpx reads. search, text and xlsx reads work without them (only hwp and hwpx pages are empty, and notes says so).
 Install locations, all under cache_dir ~/.cache/clerk: rhwp at bin/rhwp (hash-checked, about 27MB), kordoc at kordoc/ (npm, about 461MB, with npm's cache at npm-cache/, about 203MB). --fix also writes README.txt there saying what the folder is. Anything there is safe to delete; --fix downloads it again. rhwp is looked for at its install location, then on PATH; kordoc only at its install location. Other versions are not used. The old location ~/.cache/documents is neither used nor removed.

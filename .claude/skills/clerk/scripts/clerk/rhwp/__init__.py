@@ -176,30 +176,31 @@ def install() -> None:
     target = installed_path()
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as error:
-        raise ToolError(f"cannot write rhwp to {target}: {error}") from error
-    with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
-        downloaded = os.path.join(folder, name)
-        request = urllib.request.Request(_RELEASE.format(version=VERSION, name=name), headers={"User-Agent": "clerk-skill"})
-        try:
-            with urllib.request.urlopen(request, timeout=_DOWNLOAD_TIMEOUT) as response, open(downloaded, "wb") as stream:
-                shutil.copyfileobj(response, stream)
-        except OSError as error:
-            raise ToolError(f"could not download rhwp: {error}") from error
-        digest = hashlib.sha256()
-        with open(downloaded, "rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != expected:
-            raise ToolError("the downloaded rhwp has a different hash")
-        temporary = target.with_name(target.name + ".part")
-        try:
+        with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
+            downloaded = os.path.join(folder, name)
+            _download(_RELEASE.format(version=VERSION, name=name), downloaded)
+            digest = hashlib.sha256()
+            with open(downloaded, "rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != expected:
+                raise ToolError("the downloaded rhwp has a different hash")
+            temporary = target.with_name(target.name + ".part")
             with open(temporary, "wb") as output:
                 _copy_binary(downloaded, output)
             temporary.chmod(0o755)
             os.replace(temporary, target)
-        except OSError as error:
-            raise ToolError(f"cannot write rhwp to {target}: {error}") from error
+    except OSError as error:  # the folder, the temporary folder or the file cannot be written
+        raise ToolError(f"cannot install rhwp to {target}: {error}") from error
+
+
+def _download(url: str, destination: str) -> None:
+    request = urllib.request.Request(url, headers={"User-Agent": "clerk-skill"})
+    try:
+        with urllib.request.urlopen(request, timeout=_DOWNLOAD_TIMEOUT) as response, open(destination, "wb") as stream:
+            shutil.copyfileobj(response, stream)
+    except OSError as error:
+        raise ToolError(f"could not download rhwp: {error}") from error
 
 
 def _copy_binary(archive_path: str, output) -> None:

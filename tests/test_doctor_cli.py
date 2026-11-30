@@ -112,3 +112,10 @@ def test_an_unwritable_cache_is_exit_4_with_a_message(cli, home, fake_rhwp, fake
     assert "Traceback" not in result.err and ".cache/clerk" in result.err
     if not rhwp_on_path:
         assert "rhwp" in result.err
+
+
+def test_an_unwritable_npm_cache_names_that_path(cli, home, fake_rhwp, fake_npm, node_path):
+    (home / ".cache/clerk").mkdir(parents=True)
+    (home / ".cache/clerk/npm-cache").write_text("not a folder")
+    result = cli("doctor", "--fix", path_prefix=f"{fake_npm}:{node_path}:{fake_rhwp}", env={"FAKE_NPM_LOG": os.devnull})
+    assert result.code == 4 and "Traceback" not in result.err and ".cache/clerk/npm-cache" in result.err
