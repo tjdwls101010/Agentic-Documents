@@ -3,7 +3,7 @@ from pathlib import Path
 
 from . import kordoc, rhwp
 
-_README = "Tools for the clerk skill: rhwp (bin/), kordoc (kordoc/) and npm's cache for installing it (npm-cache/).\nSafe to delete. `doctor --fix` downloads them again (about 490MB).\n"
+_README = "Tools for the clerk skill: rhwp (bin/), kordoc (kordoc/) and npm's cache for installing it (npm-cache/).\nSafe to delete. `doctor --fix` downloads them again (about 690MB: kordoc 461MB, its npm cache 203MB, rhwp 27MB).\n"
 
 
 class FixFailed(Exception):

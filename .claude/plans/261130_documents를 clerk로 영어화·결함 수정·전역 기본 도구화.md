@@ -120,7 +120,7 @@ tests/  corpus_check/  pyproject.toml   # 레포 루트, 스킬이 import하지 
 
 **`doctor [--fix]`**
 - 설치 위치는 `~/.cache/clerk/`다. kordoc은 `kordoc/`에 설치하고, npm에는 `npm_config_cache=~/.cache/clerk/npm-cache`를 준다. rhwp는 `bin/rhwp`에 두고, 찾는 순서는 그 자리 다음 PATH의 고정 판이다.
-- `--fix`는 `README.txt`도 쓴다: "clerk 스킬의 도구. 지워도 되며 `doctor --fix`가 다시 받는다(약 490MB)."
+- `--fix`는 `README.txt`도 쓴다: "clerk 스킬의 도구. 지워도 되며 `doctor --fix`가 다시 받는다(약 490MB)." (구현 중 고침: 영어로 쓰고, 실제 설치에서 잰 npm 캐시 203MB를 더해 약 690MB로 적는다. kordoc 461MB, rhwp 27MB.)
 - 설치 중 파일시스템 오류(OSError)는 종료 4와 메시지로 바꾼다. 지금은 잡히지 않는다(`kordoc/__init__.py` 141~152행, `rhwp/__init__.py` 170~196행).
 - 출력에 `cache_dir`를 더한다. `~/.cache/documents`는 읽지도 지우지도 않는다.
 
