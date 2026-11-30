@@ -154,7 +154,7 @@ def node_path():
 @pytest.fixture
 def fake_kordoc(home):
     """Put a fake kordoc at the install location. The slow tests check the real contract."""
-    folder = home / ".cache/documents/kordoc/node_modules/kordoc"
+    folder = home / ".cache/clerk/kordoc/node_modules/kordoc"
     (folder / "dist").mkdir(parents=True)
     (folder / "package.json").write_text(json.dumps({"version": "4.24.43"}), encoding="utf-8")
     (folder / "dist/cli.js").write_text(FAKE_KORDOC, encoding="utf-8")

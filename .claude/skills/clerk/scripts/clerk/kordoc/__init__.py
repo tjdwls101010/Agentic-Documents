@@ -36,7 +36,12 @@ class Parsed(NamedTuple):
 
 
 def installed_root() -> Path:
-    return Path.home() / ".cache/documents/kordoc"
+    return Path.home() / ".cache/clerk/kordoc"
+
+
+def _npm_cache() -> Path:
+    # npm's own cache (~/.npm/_cacache) may be outside what the Bash sandbox lets a session write, so installs use one beside the tools.
+    return Path.home() / ".cache/clerk/npm-cache"
 
 
 def _package() -> Path:
@@ -63,11 +68,12 @@ def _usable_node() -> str:
     return node
 
 
-def _communicate(arguments, *, input_text: str | None, timeout: float, cwd: str | None = None) -> subprocess.CompletedProcess:
+def _communicate(arguments, *, input_text: str | None, timeout: float, cwd: str | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
     """Run in a new session and kill the whole process group when time runs out."""
     process = subprocess.Popen(
         arguments,
         cwd=cwd,
+        env=env,
         stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -143,9 +149,14 @@ def install() -> None:
     if npm is None:
         raise ToolError("npm is not installed. Install Node.js")
     root = installed_root()
-    root.mkdir(parents=True, exist_ok=True)
     try:
-        completed = _communicate([npm, "install", "--prefix", str(root), f"kordoc@{VERSION}", "--no-audit", "--no-fund"], input_text=None, timeout=_INSTALL_TIMEOUT)
+        root.mkdir(parents=True, exist_ok=True)
+        _npm_cache().mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise ToolError(f"cannot write kordoc to {root}: {error}") from error
+    environment = {**os.environ, "npm_config_cache": str(_npm_cache())}
+    try:
+        completed = _communicate([npm, "install", "--prefix", str(root), f"kordoc@{VERSION}", "--no-audit", "--no-fund"], input_text=None, timeout=_INSTALL_TIMEOUT, env=environment)
     except OSError as error:
         raise ToolError(str(error)) from error
     if completed.returncode != 0:

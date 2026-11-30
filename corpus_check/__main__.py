@@ -119,7 +119,7 @@ def pdf_recall(documents):
 
 
 def rhwp_binary():
-    return os.path.expanduser("~/.cache/documents/bin/rhwp") if os.path.exists(os.path.expanduser("~/.cache/documents/bin/rhwp")) else shutil.which("rhwp")
+    return os.path.expanduser("~/.cache/clerk/bin/rhwp") if os.path.exists(os.path.expanduser("~/.cache/clerk/bin/rhwp")) else shutil.which("rhwp")
 
 
 def rhwp_pages(path):

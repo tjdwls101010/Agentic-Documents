@@ -28,7 +28,7 @@ def test_other_rhwp_version_is_reported_as_not_ok(cli, fake_rhwp):
 
 
 def test_installed_rhwp_takes_precedence(cli, home, fake_rhwp):
-    target = home / ".cache/documents/bin"
+    target = home / ".cache/clerk/bin"
     target.mkdir(parents=True)
     (target / "rhwp").write_text("#!/bin/sh\necho rhwp v0.8.7\n")
     (target / "rhwp").chmod(0o755)
@@ -48,5 +48,67 @@ def test_fix_leaves_what_is_already_right(cli, fake_rhwp, node_path, fake_kordoc
 
 def test_doctor_help_states_the_contract(cli):
     text = cli("doctor", "--help").out
-    for word in ["--fix", "rhwp", "kordoc", "OCR", "Exit codes", "~/.cache/documents"]:
+    for word in ["--fix", "rhwp", "kordoc", "OCR", "Exit codes", "~/.cache/clerk", "README.txt"]:
         assert word in text, word
+
+
+FAKE_NPM = """#!/bin/sh
+# Records the npm cache it was given and lays out a kordoc package where --prefix says.
+prefix=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--prefix" ]; then prefix="$2"; fi
+  shift
+done
+printf '%s' "$npm_config_cache" > "$FAKE_NPM_LOG"
+mkdir -p "$prefix/node_modules/kordoc/dist"
+printf '{"version": "4.24.43"}' > "$prefix/node_modules/kordoc/package.json"
+printf '' > "$prefix/node_modules/kordoc/dist/cli.js"
+"""
+
+
+@pytest.fixture
+def fake_npm(tmp_path):
+    folder = tmp_path / "fake-npm"
+    folder.mkdir()
+    (folder / "npm").write_text(FAKE_NPM)
+    (folder / "npm").chmod(0o755)
+    return folder
+
+
+def test_doctor_reports_the_cache_dir(cli, home):
+    assert cli("doctor").json["cache_dir"] == str(home / ".cache/clerk")
+
+
+def test_fix_installs_into_the_cache_dir_with_its_own_npm_cache_and_a_readme(cli, home, tmp_path, fake_rhwp, fake_npm, node_path):
+    log = tmp_path / "npm-cache.txt"
+    result = cli("doctor", "--fix", path_prefix=f"{fake_npm}:{node_path}:{fake_rhwp}", env={"FAKE_NPM_LOG": str(log)})
+    assert result.code == 0, result.err
+    data = result.json
+    cache = home / ".cache/clerk"
+    assert data["fixed"] == ["kordoc"] and data["kordoc"]["ok"] is True
+    assert data["kordoc"]["path"] == str(cache / "kordoc/node_modules/kordoc/dist/cli.js")
+    assert log.read_text() == str(cache / "npm-cache")
+    readme = (cache / "README.txt").read_text(encoding="utf-8")
+    assert "clerk" in readme and "doctor --fix" in readme
+
+
+def test_the_old_install_location_is_neither_used_nor_removed(cli, home, node_path):
+    package = home / ".cache/documents/kordoc/node_modules/kordoc"
+    (package / "dist").mkdir(parents=True)
+    (package / "package.json").write_text(json.dumps({"version": "4.24.43"}))
+    (package / "dist/cli.js").write_text("")
+    data = cli("doctor", path_prefix=node_path).json
+    assert data["kordoc"]["ok"] is False and data["kordoc"]["path"] is None
+    assert (package / "package.json").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+@pytest.mark.parametrize("rhwp_on_path", [True, False])
+def test_an_unwritable_cache_is_exit_4_with_a_message(cli, home, fake_rhwp, fake_npm, node_path, rhwp_on_path):
+    (home / ".cache").write_text("not a folder")
+    prefix = f"{fake_npm}:{node_path}" + (f":{fake_rhwp}" if rhwp_on_path else "")
+    result = cli("doctor", "--fix", path_prefix=prefix, env={"FAKE_NPM_LOG": os.devnull})
+    assert result.code == 4
+    assert "Traceback" not in result.err and ".cache/clerk" in result.err
+    if not rhwp_on_path:
+        assert "rhwp" in result.err

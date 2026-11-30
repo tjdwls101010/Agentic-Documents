@@ -35,7 +35,7 @@ class ToolError(Exception):
 
 
 def installed_path() -> Path:
-    return Path.home() / ".cache/documents/bin/rhwp"
+    return Path.home() / ".cache/clerk/bin/rhwp"
 
 
 def _run(arguments, *, timeout: float) -> subprocess.CompletedProcess:
@@ -168,13 +168,16 @@ def status() -> dict:
 
 
 def install() -> None:
-    """Download the pinned version, check its hash and put it at ~/.cache/documents/bin/rhwp."""
+    """Download the pinned version, check its hash and put it at ~/.cache/clerk/bin/rhwp."""
     archive = _ARCHIVES.get((platform.system(), platform.machine()))
     if archive is None:
         raise ToolError(f"no rhwp release for this platform: {platform.system()} {platform.machine()}")
     name, expected = archive
     target = installed_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise ToolError(f"cannot write rhwp to {target}: {error}") from error
     with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
         downloaded = os.path.join(folder, name)
         request = urllib.request.Request(_RELEASE.format(version=VERSION, name=name), headers={"User-Agent": "clerk-skill"})
@@ -190,10 +193,13 @@ def install() -> None:
         if digest.hexdigest() != expected:
             raise ToolError("the downloaded rhwp has a different hash")
         temporary = target.with_name(target.name + ".part")
-        with open(temporary, "wb") as output:
-            _copy_binary(downloaded, output)
-        temporary.chmod(0o755)
-        os.replace(temporary, target)
+        try:
+            with open(temporary, "wb") as output:
+                _copy_binary(downloaded, output)
+            temporary.chmod(0o755)
+            os.replace(temporary, target)
+        except OSError as error:
+            raise ToolError(f"cannot write rhwp to {target}: {error}") from error
 
 
 def _copy_binary(archive_path: str, output) -> None:
