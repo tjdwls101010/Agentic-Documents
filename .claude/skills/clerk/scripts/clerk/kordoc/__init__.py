@@ -1,4 +1,4 @@
-"""kordoc 워커를 부른다. CLI에는 OCR 끄기가 없어 `parse-worker --protocol 2`를 쓴다."""
+"""Call the kordoc worker. Its CLI cannot turn OCR off, so `parse-worker --protocol 2` is used."""
 import json
 import os
 import shutil
@@ -16,11 +16,11 @@ _INSTALL_TIMEOUT = 900
 
 
 class ToolError(Exception):
-    """kordoc이 없거나 프로토콜이 맞지 않거나 멈췄다."""
+    """kordoc is missing, speaks another protocol, or hung."""
 
 
 class ParseFailure(Exception):
-    """kordoc이 이 파일을 못 읽었다."""
+    """kordoc could not read this file."""
 
     def __init__(self, code: str | None, message: str):
         super().__init__(message)
@@ -30,9 +30,9 @@ class ParseFailure(Exception):
 
 class Parsed(NamedTuple):
     markdown: str
-    pages: list  # (쪽 번호, Markdown)
+    pages: list  # (page number, Markdown)
     page_count: int | None
-    warnings: list  # 원본 모양 {code, message, page?}
+    warnings: list  # as received {code, message, page?}
 
 
 def installed_root() -> Path:
@@ -57,14 +57,14 @@ def _installed_version() -> str | None:
 def _usable_node() -> str:
     node = shutil.which("node")
     if node is None:
-        raise ToolError("node가 없다")
+        raise ToolError("node is not installed")
     if _installed_version() != VERSION or not _cli().exists():
-        raise ToolError(f"kordoc {VERSION}이 설치되어 있지 않다")
+        raise ToolError(f"kordoc {VERSION} is not installed")
     return node
 
 
 def _communicate(arguments, *, input_text: str | None, timeout: float, cwd: str | None = None) -> subprocess.CompletedProcess:
-    """새 세션에서 돌려 시간이 지나면 프로세스 그룹째 죽인다."""
+    """Run in a new session and kill the whole process group when time runs out."""
     process = subprocess.Popen(
         arguments,
         cwd=cwd,
@@ -81,15 +81,15 @@ def _communicate(arguments, *, input_text: str | None, timeout: float, cwd: str 
     except subprocess.TimeoutExpired as error:
         os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
-        raise ToolError(f"kordoc이 {timeout:g}초 안에 끝나지 않았다") from error
+        raise ToolError(f"kordoc did not finish within {timeout:g} seconds") from error
     return subprocess.CompletedProcess(arguments, process.returncode, stdout, stderr)
 
 
 def parse(path, options: dict, *, timeout: float = DEFAULT_TIMEOUT) -> Parsed:
     node = _usable_node()
     request = json.dumps({"id": 1, "cmd": "parse", "file": os.path.abspath(path), "options": options}, ensure_ascii=False)
-    # 빈 임시 폴더를 작업 폴더로 삼아 kordoc의 부산물이 사용자 폴더에 남지 않게 한다.
-    with tempfile.TemporaryDirectory(prefix="documents-kordoc-") as folder:
+    # Use an empty temporary folder as the working folder so kordoc's by-products do not land in the user's folder.
+    with tempfile.TemporaryDirectory(prefix="clerk-kordoc-") as folder:
         try:
             completed = _communicate([node, str(_cli()), "parse-worker", "--protocol", str(PROTOCOL)], input_text=request + '\n{"cmd":"quit"}\n', timeout=timeout, cwd=folder)
         except OSError as error:
@@ -98,15 +98,15 @@ def parse(path, options: dict, *, timeout: float = DEFAULT_TIMEOUT) -> Parsed:
     try:
         ready = json.loads(lines[0])
         if not ready.get("ready") or ready.get("protocol") != PROTOCOL:
-            raise ToolError(f"kordoc 프로토콜이 다르다: {lines[0][:100]}")
+            raise ToolError(f"kordoc speaks another protocol: {lines[0][:100]}")
         answer = json.loads(lines[1])
     except (IndexError, ValueError, AttributeError) as error:
-        raise ToolError(f"kordoc 응답을 읽을 수 없다(종료 코드 {completed.returncode}): {completed.stderr.strip()[:200]}") from error
+        raise ToolError(f"cannot read kordoc's answer (exit code {completed.returncode}): {completed.stderr.strip()[:200]}") from error
     if answer.get("error"):
-        raise ToolError(f"kordoc 요청 오류: {answer['error'].get('code')}: {answer['error'].get('message')}")
+        raise ToolError(f"kordoc request error: {answer['error'].get('code')}: {answer['error'].get('message')}")
     result = answer.get("result") or {}
     if not result.get("success"):
-        raise ParseFailure(result.get("code"), result.get("error") or "kordoc이 읽지 못했다")
+        raise ParseFailure(result.get("code"), result.get("error") or "kordoc could not read it")
     pages = [(page["pageNumber"], page.get("markdown", "")) for page in result.get("pages") or []]
     page_count = result.get("pageCount")
     return Parsed(result.get("markdown") or "", pages, page_count, result.get("warnings") or [])
@@ -129,7 +129,7 @@ def status() -> dict:
 
 
 def ocr_status() -> dict:
-    """OCR 모델 상태만 본다. 모델은 처음 `--ocr`을 쓸 때 kordoc이 받는다."""
+    """Check only the OCR model state. kordoc downloads the models the first time `--ocr` is used."""
     try:
         node = _usable_node()
         completed = _communicate([node, str(_cli()), "check-ocr-models", "--status-only"], input_text=None, timeout=_STATUS_TIMEOUT)
@@ -141,7 +141,7 @@ def ocr_status() -> dict:
 def install() -> None:
     npm = shutil.which("npm")
     if npm is None:
-        raise ToolError("npm이 없다. Node.js를 설치한다")
+        raise ToolError("npm is not installed. Install Node.js")
     root = installed_root()
     root.mkdir(parents=True, exist_ok=True)
     try:
@@ -149,4 +149,4 @@ def install() -> None:
     except OSError as error:
         raise ToolError(str(error)) from error
     if completed.returncode != 0:
-        raise ToolError(f"kordoc 설치 실패: {completed.stderr.strip()[-300:]}")
+        raise ToolError(f"kordoc install failed: {completed.stderr.strip()[-300:]}")

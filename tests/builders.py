@@ -1,4 +1,4 @@
-"""시험 중에 손으로 합성 문서를 만든다. 기대값이 구현에 닿지 않게 바이트를 직접 쓴다."""
+"""Build synthetic documents by hand during tests. Bytes are written directly so expectations do not reach into the implementation."""
 import io
 import struct
 import zipfile
@@ -35,9 +35,9 @@ _SECTOR = 512
 
 
 def write_cfb(path: Path, tree: dict) -> Path:
-    """폴더는 dict, 스트림은 bytes인 tree로 CFB v3 파일을 쓴다.
+    """Write a CFB v3 file from tree, where folders are dicts and streams are bytes.
 
-    짧은 스트림도 일반 섹터에 넣으려고 4096바이트까지 0으로 채운다(미니 스트림을 쓰지 않는다).
+    Short streams are padded with zeros to 4096 bytes so they go into regular sectors (no mini stream).
     """
     entries = []  # (name, type, children or data)
 
@@ -86,7 +86,7 @@ def write_cfb(path: Path, tree: dict) -> Path:
         child = 0xFFFFFFFF
         if isinstance(node, dict) and children[index]:
             child = children[index][0]
-        # 형제는 오른쪽으로 잇는다. olefile은 색과 정렬을 따지지 않는다.
+        # Siblings are chained to the right. olefile does not check colour or ordering.
         for siblings in children.values():
             if index in siblings:
                 position = siblings.index(index)
@@ -101,10 +101,10 @@ def write_cfb(path: Path, tree: dict) -> Path:
         directory += entry
     while len(directory) % _SECTOR:
         directory += b"\0" * 128 if len(directory) % _SECTOR else b""
-    # 빈 자리 디렉터리 항목은 형식 0이어야 한다.
+    # Unused directory entries must be of type 0.
     directory_start = place(bytes(directory))
 
-    # FAT 섹터 자신을 맨 끝에 둔다.
+    # The FAT sector itself goes at the very end.
     per_sector = _SECTOR // 4
     fat_count = 1
     while (len(fat) + fat_count) > fat_count * per_sector:
@@ -114,7 +114,7 @@ def write_cfb(path: Path, tree: dict) -> Path:
     fat.extend([_FREE] * (fat_count * per_sector - len(fat)))
     fat_bytes = struct.pack(f"<{len(fat)}I", *fat)
     if fat_count > 109:
-        raise ValueError("시험용 CFB는 DIFAT 확장을 쓰지 않는다")
+        raise ValueError("the test CFB does not use DIFAT extension")
     for i in range(fat_count):
         sectors.append(fat_bytes[i * _SECTOR : (i + 1) * _SECTOR])
 
@@ -142,7 +142,7 @@ def hwp_record(tag: int, payload: bytes) -> bytes:
 
 
 def hwp_text(*items) -> bytes:
-    """글과 제어 문자를 HWP 문단 글 바이트로 만든다. int는 2바이트 제어 코드, (코드,)는 16바이트 제어 코드다."""
+    """Turn text and control characters into HWP paragraph text bytes. An int is a 2-byte control code, (code,) a 16-byte control code."""
     out = bytearray()
     for item in items:
         if isinstance(item, str):
@@ -151,7 +151,7 @@ def hwp_text(*items) -> bytes:
             out += struct.pack("<H", item)
         else:
             code = item[0]
-            # 뒤따르는 14바이트는 글자처럼 보이는 쓰레기 값이다. 글로 새면 안 된다.
+            # The 14 bytes that follow are junk that looks like text. It must not leak into the text.
             out += struct.pack("<H", code) + "쓰레기값쓰레기값".encode("utf-16-le")[:12] + struct.pack("<H", code)
     return bytes(out)
 
@@ -211,7 +211,7 @@ def docx_members(body: str, **extra) -> dict:
 
 
 def rewrite_zip(path: Path, change) -> Path:
-    """zip 안 항목을 change(이름, 바이트) -> 바이트로 바꿔 다시 쓴다."""
+    """Rewrite a zip with its entries changed by change(name, bytes) -> bytes."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as target:
         for info in source.infolist():
@@ -222,12 +222,12 @@ def rewrite_zip(path: Path, change) -> Path:
 
 # ---------- PDF ----------
 def write_pdf(path: Path, pages) -> Path:
-    """쪽마다 Helvetica로 ASCII 글을 쓴 작은 PDF. None인 쪽은 글자가 없다."""
+    """A small PDF with ASCII text in Helvetica on each page. Pages given as None have no text."""
     objects = []
     kids = []
     font_id = 3
     objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
-    objects.append(b"")  # Pages 자리
+    objects.append(b"")  # slot for Pages
     objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
     for text in pages:
         stream = b"" if text is None else b"BT /F1 12 Tf 50 700 Td (" + text.encode("ascii") + b") Tj ET"
@@ -252,7 +252,7 @@ def write_pdf(path: Path, pages) -> Path:
 
 
 def append_zeros_member(path: Path, name: str, size: int) -> None:
-    """0으로 채운 큰 항목을 zip에 더한다. 압축되어 파일은 작게 유지된다."""
+    """Add a large zero-filled entry to a zip. It compresses, so the file stays small."""
     chunk = b"\0" * (1024 * 1024)
     with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         with zf.open(zipfile.ZipInfo(name), "w", force_zip64=True) as member:
@@ -261,7 +261,7 @@ def append_zeros_member(path: Path, name: str, size: int) -> None:
 
 
 def write_pdf_stream(path: Path, stream: bytes) -> Path:
-    """콘텐츠 스트림을 그대로 넣은 한 쪽짜리 PDF."""
+    """A one-page PDF with the content stream as given."""
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
@@ -284,7 +284,7 @@ def write_pdf_stream(path: Path, stream: bytes) -> Path:
 
 
 def write_pdf_with_image(path: Path, text: str = "text beside the image", image_size=(200, 200)) -> Path:
-    """글과 그림 객체가 함께 있는 한 쪽 PDF."""
+    """A one-page PDF with both text and an image object."""
     width, height = image_size
     content = b"q %d 0 0 %d 50 400 cm /Im1 Do Q BT /F1 12 Tf 50 700 Td (%s) Tj ET" % (width, height, text.encode("ascii"))
     objects = [
@@ -310,7 +310,7 @@ def write_pdf_with_image(path: Path, text: str = "text beside the image", image_
 
 
 def write_two_column_pdf(path: Path) -> Path:
-    """좌우 단에 줄이 나뉜 한 쪽 PDF."""
+    """A one-page PDF with lines split into left and right columns."""
     lines = []
     for row in range(12):
         y = 650 - row * 20

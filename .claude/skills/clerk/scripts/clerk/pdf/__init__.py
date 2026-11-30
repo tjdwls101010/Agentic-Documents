@@ -1,9 +1,9 @@
-"""PDF를 pypdfium2로 읽는다. pdfium은 프로세스 안에서만 연다(작업자 격리의 전제)."""
+"""Read PDF with pypdfium2. pdfium is opened only inside the process (the premise of worker isolation)."""
 from typing import NamedTuple
 
-# 공백을 뺀 글자가 이보다 적은 쪽은 사실상 그림이다(쪽 번호 같은 조각은 글로 치지 않는다).
+# A page with fewer non-space characters than this is in effect an image (fragments such as page numbers do not count as text).
 IMAGE_ONLY_BELOW = 20
-# 다단 판별: 쪽의 위아래 10%(머리·꼬리)를 빼고 본 글자 위치에서, 가운데 띠 안의 빈 세로 틈 하나로 좌우가 갈리는가.
+# Columns: ignoring the top and bottom 10% (header, footer), are the text positions split left and right by one empty vertical gap inside the middle band?
 _LAYOUT_MARGIN = 0.1
 _GUTTER_MIN = 0.012
 _GUTTER_BAND = (0.3, 0.75)
@@ -25,7 +25,7 @@ class Pages(NamedTuple):
 
 class PageLayout(NamedTuple):
     images: int
-    image_area: float  # 쪽 면적 대비 그림 비율
+    image_area: float  # image area as a fraction of the page area
     multi_column: bool
 
 
@@ -95,11 +95,11 @@ def _gutters(segments, width: float) -> list:
 
 
 def _is_multi_column(segments, width: float, height: float) -> bool:
-    # 성진: 글자 위치만 보는 휴리스틱이다. 좌우 단을 가로지르는 제목이 있으면 놓치고 칸이 넓은 2열 표에 오경보를 낸다(400개 PDF 2,032쪽 중 약 1.5%). 실제 사례가 쌓이면 문턱을 다시 잰다.
+    # Seongjin: a heuristic on text positions only. It misses pages with a title across both columns and false-alarms on two-column tables with wide cells (about 1.5% of 2,032 pages in 400 PDFs). Re-measure the thresholds as real cases build up.
     body = [s for s in segments if s[2] > s[0] and height * _LAYOUT_MARGIN < (s[1] + s[3]) / 2 < height * (1 - _LAYOUT_MARGIN)]
     if len(body) < _SEGMENTS_MIN:
         return False
-    # 쪽 끝의 책갈피 탭 같은 틈은 세지 않는다.
+    # Gaps at the page edge, such as bookmark tabs, are not counted.
     gaps = [(a, b) for a, b in _gutters(body, width) if b > width * _EDGE_BAND[0] and a < width * _EDGE_BAND[1]]
     if len(gaps) != 1:
         return False
@@ -120,7 +120,7 @@ def _layout_of(page) -> PageLayout:
     for item in objects:
         try:
             left, bottom, right, top = item.get_bounds()
-        except Exception:  # 상자가 없는 객체는 면적에서 뺀다
+        except Exception:  # objects without a box are left out of the area
             continue
         area += max(0.0, min(right, width) - max(left, 0.0)) * max(0.0, min(top, height) - max(bottom, 0.0))
     textpage = page.get_textpage()
@@ -132,7 +132,7 @@ def _layout_of(page) -> PageLayout:
 
 
 def page_layouts(path, pages) -> dict:
-    """쪽 번호(1기준)마다 그림 수, 면적 비율, 다단 여부를 준다. kordoc의 그림 표기는 쪽 끝에 몰려 쓸 수 없다."""
+    """For each page number (from 1), give the image count, area fraction and whether it has columns. kordoc's image marks gather at the end of the page and cannot be used."""
     import pypdfium2
 
     document = _open(path)
@@ -153,7 +153,7 @@ def page_layouts(path, pages) -> dict:
 
 
 def render_page(path, number: int, target, long_side: int = 1568, crop=None) -> tuple:
-    """쪽을 그려 PNG로 쓰고 (너비, 높이)를 준다. crop(왼, 위, 오른, 아래, 쪽 대비 비율)이면 그 영역을 긴 변 long_side로 확대한다."""
+    """Draw the page, write it as PNG and give (width, height). With crop (left, top, right, bottom as fractions of the page), enlarge that region to long_side."""
     import pypdfium2
 
     left, top, right, bottom = crop or (0.0, 0.0, 1.0, 1.0)
@@ -172,7 +172,7 @@ def render_page(path, number: int, target, long_side: int = 1568, crop=None) -> 
             page.close()
     finally:
         document.close()
-    if max(image.size) != long_side:  # 반올림 오차를 맞춘다
+    if max(image.size) != long_side:  # correct rounding error
         ratio = long_side / max(image.size)
         image = image.resize((max(1, round(image.width * ratio)), max(1, round(image.height * ratio))))
     image.save(target, "PNG")

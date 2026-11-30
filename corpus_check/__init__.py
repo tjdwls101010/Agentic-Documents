@@ -1,1 +1,1 @@
-"""사람이 전체 코퍼스로 돌리는 수치 잡. CI가 아니고 스킬이 import하지 않는다."""
+"""Measurements a person runs over the whole corpus. Not CI, and the skill does not import it."""

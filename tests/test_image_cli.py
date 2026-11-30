@@ -1,4 +1,4 @@
-"""image의 계약. 만든 PNG를 Pillow로 다시 열어 본다."""
+"""image's contract. The PNGs made are opened again with Pillow."""
 import json
 import os
 import stat
@@ -35,8 +35,8 @@ def test_pdf_page_is_rendered_with_long_side_1568(cli, tmp_path):
     assert entry["page"] == 2 and os.path.isabs(entry["path"]) and entry["path"].endswith("_p0002.png")
     with Image.open(entry["path"]) as image:
         assert max(image.size) == 1568 and image.size == (entry["width"], entry["height"])
-    assert Path(entry["path"]).parent == (work / ".documents/pages").resolve()
-    assert (work / ".documents/.gitignore").read_text().strip() == "*"
+    assert Path(entry["path"]).parent == (work / ".clerk/pages").resolve()
+    assert (work / ".clerk/.gitignore").read_text().strip() == "*"
 
 
 def test_pdf_requires_pages(cli, tmp_path):
@@ -45,7 +45,7 @@ def test_pdf_requires_pages(cli, tmp_path):
 
 def test_out_of_range_says_the_count(cli, tmp_path):
     result = cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "5")
-    assert result.code == 2 and "1쪽" in result.err
+    assert result.code == 2 and "page count is 1" in result.err
 
 
 def test_several_pages_get_unique_paths(cli, tmp_path):
@@ -59,7 +59,7 @@ def test_hwp_page_goes_through_rhwp(cli, tmp_path, fake_rhwp):
     env = {"FAKE_RHWP_PAGES": json.dumps(["1", "2", "3"])}
     data = cli("image", path, "--pages", "2", cwd=tmp_path, path_prefix=fake_rhwp, env=env).json
     assert data["kind"] == "hwp" and data["source"] == "render" and data["page_basis"] == "estimated"
-    # 쪽을 pdf와 같은 해상도로 보려고 2배로 그린다(기본 794px로는 차트를 읽지 못해 스크립트를 다시 짠다).
+    # Drawn at 2x to see the page at the same resolution as pdf (at the default 794px charts are unreadable and scripts get rewritten).
     with Image.open(data["images"][0]["path"]) as image:
         assert image.size == (242, 160)
 
@@ -77,7 +77,7 @@ def test_long_file_name_goes_through_a_short_link(cli, tmp_path, fake_rhwp):
     assert os.path.exists(result.json["images"][0]["path"])
 
 
-# 실제 EMF 머리의 모양이다. Pillow가 형식은 알아보지만 윈도 밖에서는 그리지 못한다.
+# The shape of a real EMF header. Pillow recognises the format but cannot draw it outside Windows.
 EMF_HEADER = bytes.fromhex("01000000") + b"\x6c\0\0\0" + struct.pack("<4i", 0, 0, 100, 100) + struct.pack("<4i", 0, 0, 2000, 2000) + b" EMF" + b"\0" * 64
 
 
@@ -151,7 +151,7 @@ def test_media_name_cannot_escape_the_folder(cli, tmp_path):
     data = cli("image", path, cwd=work).json
     assert [entry["source_name"] for entry in data["images"]] == ["탈출.png"]
     for entry in data["images"]:
-        assert Path(entry["path"]).resolve().is_relative_to((work / ".documents").resolve())
+        assert Path(entry["path"]).resolve().is_relative_to((work / ".clerk").resolve())
     assert not (tmp_path / "탈출.png").exists()
 
 
@@ -168,11 +168,11 @@ def test_out_dir_is_used_and_old_files_are_kept(cli, tmp_path):
     data = cli("image", path, "--pages", "1", "--out-dir", out, cwd=work).json
     assert Path(data["images"][0]["path"]).parent == out.resolve()
     assert mine.exists()
-    assert not (work / ".documents").exists() and not (out / ".gitignore").exists()
+    assert not (work / ".clerk").exists() and not (out / ".gitignore").exists()
 
 
 def test_default_folder_drops_only_its_own_day_old_pictures(cli, tmp_path):
-    folder = tmp_path / ".documents/pages"
+    folder = tmp_path / ".clerk/pages"
     folder.mkdir(parents=True)
     old = time.time() - 2 * 86400
     (old_picture := folder / "0123456789ab_p0001.png").write_bytes(b"x")
@@ -186,9 +186,9 @@ def test_default_folder_drops_only_its_own_day_old_pictures(cli, tmp_path):
     assert recent.exists() and note.exists() and other.exists()
 
 
-@pytest.mark.parametrize("linked", [".documents", ".documents/pages"])
+@pytest.mark.parametrize("linked", [".clerk", ".clerk/pages"])
 def test_symlinked_default_folder_is_refused_and_nothing_is_deleted(cli, tmp_path, linked):
-    # 작업 폴더 밖 파일을 지우거나 쓰면 안 된다(독립 검토 재현).
+    # Files outside the working folder must not be deleted or written (reproduced in independent review).
     outside = tmp_path / "바깥"
     (outside / "pages").mkdir(parents=True)
     old = time.time() - 2 * 86400
@@ -196,10 +196,10 @@ def test_symlinked_default_folder_is_refused_and_nothing_is_deleted(cli, tmp_pat
     valuable.write_bytes(b"x")
     os.utime(valuable, (old, old))
     work = tmp_path / "작업"
-    (work / ".documents").mkdir(parents=True)
+    (work / ".clerk").mkdir(parents=True)
     link = work / linked
-    if linked == ".documents":
-        (work / ".documents").rmdir()
+    if linked == ".clerk":
+        (work / ".clerk").rmdir()
         target = outside
     else:
         target = outside
@@ -223,18 +223,18 @@ def test_symlink_in_the_folder_is_not_written_through(cli, tmp_path):
 
 
 def test_existing_gitignore_is_left_alone(cli, tmp_path):
-    (tmp_path / ".documents").mkdir()
-    (ignore := tmp_path / ".documents/.gitignore").write_text("내 규칙\n")
+    (tmp_path / ".clerk").mkdir()
+    (ignore := tmp_path / ".clerk/.gitignore").write_text("내 규칙\n")
     assert cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "1", cwd=tmp_path).code == 0
     assert ignore.read_text() == "내 규칙\n"
 
 
 def test_nothing_is_created_on_failure(cli, tmp_path):
     cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "9", cwd=tmp_path)
-    assert not (tmp_path / ".documents").exists()
+    assert not (tmp_path / ".clerk").exists()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root는 권한을 무시한다")
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
 def test_unwritable_work_folder_is_exit_3_and_mentions_out_dir(cli, tmp_path):
     work = tmp_path / "잠김"
     work.mkdir()
@@ -265,7 +265,7 @@ def test_source_is_untouched(cli, tmp_path):
 
 def test_image_help_states_the_contract(cli):
     text = cli("image", "--help").out
-    for word in ["--out-dir", ".documents/pages", "render", "embedded", "Read", "종료 코드", "권한"]:
+    for word in ["--out-dir", ".clerk/pages", "render", "embedded", "Read", "Exit codes", "permission"]:
         assert word in text, word
 
 
@@ -276,8 +276,8 @@ def test_docx_with_no_media_is_an_empty_list(cli, tmp_path):
 
 def test_dangling_gitignore_link_is_not_written_through(cli, tmp_path):
     outside = tmp_path / "밖에생길파일"
-    (tmp_path / "작업/.documents").mkdir(parents=True)
-    (tmp_path / "작업/.documents/.gitignore").symlink_to(outside)
+    (tmp_path / "작업/.clerk").mkdir(parents=True)
+    (tmp_path / "작업/.clerk/.gitignore").symlink_to(outside)
     assert cli("image", pdf(tmp_path / "a.pdf", "one " + LONG), "--pages", "1", cwd=tmp_path / "작업").code == 0
     assert not outside.exists()
 
@@ -300,7 +300,7 @@ def test_hard_link_at_the_output_name_is_not_overwritten(cli, tmp_path):
 def test_no_partial_file_is_left_behind(cli, tmp_path):
     path = pdf(tmp_path / "a.pdf", "one " + LONG)
     cli("image", path, "--pages", "1", cwd=tmp_path)
-    assert not [name for name in os.listdir(tmp_path / ".documents/pages") if name.endswith(".part")]
+    assert not [name for name in os.listdir(tmp_path / ".clerk/pages") if name.endswith(".part")]
 
 
 def rendered(cli, path, *args, cwd, **options):
@@ -314,14 +314,14 @@ def test_pdf_crop_zooms_a_region_to_the_long_side(cli, tmp_path):
     whole = rendered(cli, path, "--pages", "1", cwd=tmp_path)[0]
     half = rendered(cli, path, "--pages", "1", "--crop", "0,0,1,0.5", cwd=tmp_path)[0]
     assert half["path"] != whole["path"]
-    # 612x792쪽의 위 절반은 612x396이라 가로가 긴 변이 된다.
+    # The top half of a 612x792 page is 612x396, so the width becomes the long side.
     assert half["width"] == 1568 and abs(half["height"] - 1568 * 396 / 612) <= 2
     with Image.open(half["path"]) as image:
         assert image.size == (half["width"], half["height"])
 
 
 def test_crop_keeps_top_left_origin(cli, tmp_path):
-    # 합성 PDF의 글은 위쪽에 있고 아래쪽은 비어 있다. 원점이 뒤집히면 비어 있는 쪽을 자른다.
+    # The synthetic PDF's text is at the top and the bottom is empty. If the origin were flipped the empty part would be cropped.
     path = pdf(tmp_path / "a.pdf", "dark text " * 8)
     top = rendered(cli, path, "--pages", "1", "--crop", "0,0,1,0.2", cwd=tmp_path)[0]
     bottom = rendered(cli, path, "--pages", "1", "--crop", "0,0.8,1,1", cwd=tmp_path)[0]
@@ -335,7 +335,7 @@ def test_hwp_crop_renders_larger_then_cuts(cli, tmp_path, fake_rhwp):
     path = hwp(tmp_path / "a.hwp", "x " + LONG)
     env = {"FAKE_RHWP_PAGES": json.dumps(["1"])}
     entry = rendered(cli, path, "--pages", "1", "--crop", "0,0,0.5,0.5", cwd=tmp_path, path_prefix=fake_rhwp, env=env)[0]
-    # 가로세로 절반이므로 배율을 두 배(4배)로 올려 120x80쪽의 480x320에서 240x160을 자른다.
+    # Half the width and height, so the scale doubles (to 4x) and 240x160 is cropped from 480x320 of the 120x80 page.
     assert (entry["width"], entry["height"]) == (240, 160)
 
 
@@ -345,7 +345,7 @@ def test_bad_crop_is_exit_2(cli, tmp_path, value):
 
 
 def test_smallest_allowed_crop_shows_the_page_content(cli, tmp_path):
-    # 극단적인 배율에서 렌더러가 빈 그림을 내면 안 된다(독립 검토 재현). 쪽 전체가 빨간 PDF로 본다.
+    # At an extreme scale the renderer must not produce an empty image (reproduced in independent review). Checked with a PDF whose whole page is red.
     path = b.write_pdf_stream(tmp_path / "빨강.pdf", b"1 0 0 rg 0 0 612 792 re f")
     entry = rendered(cli, path, "--pages", "1", "--crop", "0.5,0.5,0.51,0.51", cwd=tmp_path)[0]
     with Image.open(entry["path"]) as image:
@@ -353,7 +353,7 @@ def test_smallest_allowed_crop_shows_the_page_content(cli, tmp_path):
 
 
 def test_image_help_states_the_zoom_limit(cli):
-    assert "8배" in cli("image", "--help").out
+    assert "8 times" in cli("image", "--help").out
 
 
 def test_crop_on_embedded_formats_is_exit_2(cli, tmp_path):

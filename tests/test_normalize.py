@@ -1,5 +1,5 @@
-"""기대값은 손으로 풀었다. normalize의 약속: 접기와 두 패턴."""
-from documents import normalize
+"""Expectations worked out by hand. normalize's promise: folding and the two patterns."""
+from clerk import normalize
 
 
 def counts(query, text, line_wrapped=False):
@@ -15,14 +15,14 @@ def test_fold_expands_compatibility_characters():
 
 
 def test_fold_keeps_compatibility_jamo():
-    # NFKC는 ㅇ(U+3147)을 첫소리 자모 U+110B로 바꾼다. 글머리표이므로 지킨다.
+    # NFKC turns ㅇ (U+3147) into the leading-consonant jamo U+110B. It is a bullet, so it is kept.
     assert normalize.fold("ㅇ 정책") == "ㅇ 정책"
     assert normalize.fold("ㅇ㈜") == "ㅇ(주)"
     assert normalize.fold("ㆍ") == "ㆍ"  # U+318D
 
 
 def test_fold_composes_hangul():
-    # 디스크 경로와 일부 추출물은 NFD일 수 있다.
+    # Paths on disk and some extracted text can be NFD.
     assert normalize.fold("가") == "가"
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-CLI = Path(__file__).resolve().parent.parent / ".claude/skills/documents/scripts/cli.py"
+CLI = Path(__file__).resolve().parent.parent / ".claude/skills/clerk/scripts/cli.py"
 
 
 class Run:
@@ -27,7 +27,7 @@ class Run:
 
 @pytest.fixture
 def home(tmp_path):
-    """스킬의 설치본이 없는 빈 홈."""
+    """An empty home without the skill's installed tools."""
     path = tmp_path / "빈홈"
     path.mkdir()
     return path
@@ -35,7 +35,7 @@ def home(tmp_path):
 
 @pytest.fixture
 def cli(home, tmp_path):
-    """실제 하위 프로세스로 cli.py를 부른다. 기본은 rhwp가 PATH에 없는 환경이다."""
+    """Call cli.py as a real subprocess. By default rhwp is not on PATH."""
 
     def run(*args, cwd=None, path_prefix=None, env=None, timeout=120, stdin=None):
         environment = {k: v for k, v in os.environ.items() if k not in ("PATH", "HOME", "COLUMNS")}
@@ -67,10 +67,10 @@ if args[:1] == ["--version"]:
     print("rhwp v" + os.environ.get("FAKE_RHWP_VERSION", "0.8.7"))
     sys.exit(0)
 if os.environ.get("FAKE_RHWP_MAX_NAME") and args[0] in ("export-markdown", "export-png") and len(os.path.basename(args[1]).encode()) > int(os.environ["FAKE_RHWP_MAX_NAME"]):
-    print("오류: 출력 이름이 파일 이름 한도를 넘는다", file=sys.stderr)
+    print("error: output name exceeds the file name limit", file=sys.stderr)
     sys.exit(1)
 if mode == "fail":
-    print("오류: 실패", file=sys.stderr)
+    print("error: failed", file=sys.stderr)
     sys.exit(1)
 if mode == "garbage":
     print("not json")
@@ -79,7 +79,7 @@ if mode == "truncated":
     print(json.dumps({{"pageCount": 1, "pages": [], "truncated": True, "omittedCount": 1}}))
     sys.exit(0)
 if args[:1] == ["export-text"]:
-    print("LAYOUT_OVERFLOW 잡음", file=sys.stderr)
+    print("LAYOUT_OVERFLOW noise", file=sys.stderr)
     pages = json.loads(os.environ["FAKE_RHWP_PAGES"])
     print(json.dumps({{"pageCount": len(pages), "pages": [{{"page": i, "text": t}} for i, t in enumerate(pages)], "truncated": False, "omittedCount": 0}}))
     sys.exit(0)
@@ -147,13 +147,13 @@ if (mode === "hang") {
 def node_path():
     found = __import__("shutil").which("node")
     if not found:
-        pytest.skip("node가 없다")
+        pytest.skip("node is not installed")
     return os.path.dirname(found)
 
 
 @pytest.fixture
 def fake_kordoc(home):
-    """설치 경로에 가짜 kordoc을 둔다. 진짜 계약은 slow 시험이 본다."""
+    """Put a fake kordoc at the install location. The slow tests check the real contract."""
     folder = home / ".cache/documents/kordoc/node_modules/kordoc"
     (folder / "dist").mkdir(parents=True)
     (folder / "package.json").write_text(json.dumps({"version": "4.24.43"}), encoding="utf-8")

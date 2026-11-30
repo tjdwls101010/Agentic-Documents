@@ -1,4 +1,4 @@
-"""scan 시험 전용 작업 함수. spawn 자식이 이름으로 불러올 수 있게 모듈에 둔다."""
+"""Work functions for the scan tests only. Kept in a module so spawn children can import them by name."""
 import os
 import time
 
@@ -11,7 +11,7 @@ def echo(item):
     if item == "hang":
         time.sleep(600)
     if item == "raise":
-        raise ValueError("작업 함수 예외")
+        raise ValueError("work function exception")
     return item.upper()
 
 
@@ -20,7 +20,7 @@ def inherited(_item):
 
 
 def objc_runtime(_item):
-    # fork 뒤 macOS 시스템 프레임워크를 건드리면 자식이 SIGABRT로 죽는 길이다.
+    # Touching macOS system frameworks after fork is the path where the child dies with SIGABRT.
     import _scproxy
 
     _scproxy._get_proxies()

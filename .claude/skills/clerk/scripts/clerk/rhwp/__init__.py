@@ -1,4 +1,4 @@
-"""rhwp CLI를 찾고 부른다. 쪽은 밖으로 나갈 때 1기준이다."""
+"""Find and call the rhwp CLI. Pages are 1-based once they leave this unit."""
 import hashlib
 import json
 import os
@@ -31,7 +31,7 @@ _ARCHIVES = {
 
 
 class ToolError(Exception):
-    """rhwp가 없거나 실패했거나 결과를 믿을 수 없다."""
+    """rhwp is missing, failed, or its result cannot be trusted."""
 
 
 def installed_path() -> Path:
@@ -39,14 +39,14 @@ def installed_path() -> Path:
 
 
 def _run(arguments, *, timeout: float) -> subprocess.CompletedProcess:
-    """새 세션에서 돌려 시간이 지나면 자손까지 죽인다. stderr의 LAYOUT_OVERFLOW 잡음은 버린다."""
+    """Run in a new session and kill the descendants too when time runs out. LAYOUT_OVERFLOW noise on stderr is dropped."""
     process = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
         stdout, _ = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as error:
         os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
-        raise ToolError(f"rhwp가 {timeout:g}초 안에 끝나지 않았다") from error
+        raise ToolError(f"rhwp did not finish within {timeout:g} seconds") from error
     return subprocess.CompletedProcess(arguments, process.returncode, stdout, None)
 
 
@@ -59,7 +59,7 @@ def _version_of(binary: str) -> str | None:
 
 
 def find() -> str | None:
-    """고정 판의 실행 파일을 찾는다. 다른 판은 쪽이 달라질 수 있어 쓰지 않는다."""
+    """Find the pinned version's executable. Other versions can lay out pages differently, so they are not used."""
     candidates = [str(installed_path())]
     on_path = shutil.which("rhwp")
     if on_path:
@@ -71,29 +71,29 @@ def find() -> str | None:
 
 
 def page_texts(path, binary: str, *, timeout: float = PAGE_TEXT_TIMEOUT) -> list:
-    """쪽별 글자를 쪽 순서대로 준다(batch에는 쪽별 글자가 없어 파일마다 단일 호출한다)."""
+    """Give each page's text in page order (batch has no per-page text, so this is one call per file)."""
     try:
         completed = _run([binary, "export-text", os.fspath(path), "--json"], timeout=timeout)
     except OSError as error:
         raise ToolError(str(error)) from error
     if completed.returncode != 0:
-        raise ToolError(f"rhwp 종료 코드 {completed.returncode}")
+        raise ToolError(f"rhwp exit code {completed.returncode}")
     try:
         document = json.loads(completed.stdout)
         if document.get("truncated"):
-            raise ToolError("rhwp 결과가 잘렸다")
+            raise ToolError("rhwp output was truncated")
         return [page["text"] for page in sorted(document["pages"], key=lambda page: page["page"])]
     except (ValueError, KeyError, TypeError, AttributeError) as error:
-        raise ToolError("rhwp 결과를 읽을 수 없다") from error
+        raise ToolError("cannot read rhwp output") from error
 
 
 class MarkdownPages(NamedTuple):
     page_count: int
-    pages: dict  # 쪽 번호(1기준) -> Markdown
+    pages: dict  # page number (from 1) -> Markdown
 
 
 def _short_link(path, folder: str) -> str:
-    """파일 시스템에 따라 원본 이름이 240바이트에 가까우면 rhwp의 출력 이름이 한도를 넘는다. 짧은 이름의 심링크로 부른다."""
+    """On some file systems, when the original name is close to 240 bytes, rhwp's output name exceeds the limit. Call it through a short-named symlink."""
     with open(path, "rb") as stream:
         suffix = ".hwpx" if stream.read(2) == b"PK" else ".hwp"
     link = os.path.join(folder, "d" + suffix)
@@ -102,8 +102,8 @@ def _short_link(path, folder: str) -> str:
 
 
 def markdown_pages(path, binary: str, pages=None) -> MarkdownPages:
-    """쪽별 Markdown을 준다. pages(1기준)가 없으면 모든 쪽이다. 그림은 `![image N](…)`로 나오고 임시 assets는 버린다."""
-    with tempfile.TemporaryDirectory(prefix="documents-rhwp-") as folder:
+    """Give Markdown per page. Without pages (1-based) it is every page. Images come out as `![image N](…)` and the temporary assets are discarded."""
+    with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
         link = _short_link(path, folder)
         output = os.path.join(folder, "out")
         collected = {}
@@ -118,7 +118,7 @@ def markdown_pages(path, binary: str, pages=None) -> MarkdownPages:
             except OSError as error:
                 raise ToolError(str(error)) from error
             if completed.returncode != 0:
-                raise ToolError(f"rhwp 종료 코드 {completed.returncode}")
+                raise ToolError(f"rhwp exit code {completed.returncode}")
             try:
                 manifest = json.loads(completed.stdout)
                 page_count = manifest["pageCount"]
@@ -126,7 +126,7 @@ def markdown_pages(path, binary: str, pages=None) -> MarkdownPages:
                     with open(entry["path"], encoding="utf-8") as stream:
                         collected[entry["page"] + 1] = stream.read()
             except (ValueError, KeyError, TypeError, OSError) as error:
-                raise ToolError("rhwp 결과를 읽을 수 없다") from error
+                raise ToolError("cannot read rhwp output") from error
         return MarkdownPages(page_count, collected)
 
 
@@ -135,8 +135,8 @@ def page_count(path, binary: str) -> int:
 
 
 def render_page(path, binary: str, page: int, target, scale: float = 1.0) -> None:
-    """쪽(1기준)을 배율 scale로 그려 target에 옮긴다. 한 쪽이면 `원본이름.png`가 되므로 빈 임시 폴더에서 집는다."""
-    with tempfile.TemporaryDirectory(prefix="documents-rhwp-") as folder:
+    """Draw the page (1-based) at scale and move it to target. A single page is named `<original name>.png`, so it is picked from an empty temporary folder."""
+    with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
         link = _short_link(path, folder)
         output = os.path.join(folder, "out")
         try:
@@ -144,10 +144,10 @@ def render_page(path, binary: str, page: int, target, scale: float = 1.0) -> Non
         except OSError as error:
             raise ToolError(str(error)) from error
         if completed.returncode != 0:
-            raise ToolError(f"rhwp 종료 코드 {completed.returncode}")
+            raise ToolError(f"rhwp exit code {completed.returncode}")
         made = [name for name in os.listdir(output) if name.endswith(".png")] if os.path.isdir(output) else []
         if len(made) != 1:
-            raise ToolError("rhwp가 그림을 만들지 않았다")
+            raise ToolError("rhwp made no image")
         shutil.copyfile(os.path.join(output, made[0]), target)
 
 
@@ -168,27 +168,27 @@ def status() -> dict:
 
 
 def install() -> None:
-    """고정 판을 내려받아 해시를 검사하고 ~/.cache/documents/bin/rhwp에 둔다."""
+    """Download the pinned version, check its hash and put it at ~/.cache/documents/bin/rhwp."""
     archive = _ARCHIVES.get((platform.system(), platform.machine()))
     if archive is None:
-        raise ToolError(f"이 플랫폼의 rhwp 배포본이 없다: {platform.system()} {platform.machine()}")
+        raise ToolError(f"no rhwp release for this platform: {platform.system()} {platform.machine()}")
     name, expected = archive
     target = installed_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="documents-rhwp-") as folder:
+    with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
         downloaded = os.path.join(folder, name)
-        request = urllib.request.Request(_RELEASE.format(version=VERSION, name=name), headers={"User-Agent": "documents-skill"})
+        request = urllib.request.Request(_RELEASE.format(version=VERSION, name=name), headers={"User-Agent": "clerk-skill"})
         try:
             with urllib.request.urlopen(request, timeout=_DOWNLOAD_TIMEOUT) as response, open(downloaded, "wb") as stream:
                 shutil.copyfileobj(response, stream)
         except OSError as error:
-            raise ToolError(f"rhwp를 내려받지 못했다: {error}") from error
+            raise ToolError(f"could not download rhwp: {error}") from error
         digest = hashlib.sha256()
         with open(downloaded, "rb") as stream:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(chunk)
         if digest.hexdigest() != expected:
-            raise ToolError("내려받은 rhwp의 해시가 다르다")
+            raise ToolError("the downloaded rhwp has a different hash")
         temporary = target.with_name(target.name + ".part")
         with open(temporary, "wb") as output:
             _copy_binary(downloaded, output)
@@ -208,4 +208,4 @@ def _copy_binary(archive_path: str, output) -> None:
                 stream = archive.extractfile("rhwp/rhwp")
                 shutil.copyfileobj(stream, output)
     except (KeyError, StopIteration, tarfile.TarError, zipfile.BadZipFile, TypeError, AttributeError) as error:
-        raise ToolError("rhwp 압축 안에 실행 파일이 없다") from error
+        raise ToolError("no executable inside the rhwp archive") from error

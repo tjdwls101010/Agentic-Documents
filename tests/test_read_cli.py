@@ -1,4 +1,4 @@
-"""read의 계약. 빠른 시험은 가짜 도구로 분기와 후처리를 보고, 진짜 도구의 계약은 test_real_tools.py가 본다."""
+"""read's contract. The fast tests check branching and post-processing with fake tools; test_real_tools.py checks the real tools' contract."""
 import datetime as dt
 import json
 import os
@@ -20,7 +20,7 @@ def split(result):
     return json.loads(head), body
 
 
-# ---------- xlsx: 도구 없이 읽는다 ----------
+# ---------- xlsx: read without tools ----------
 def test_xlsx_table_keeps_addresses_and_labels(cli, tmp_path):
     path = make_xlsx(tmp_path / "표.xlsx")
     result = cli("read", path)
@@ -31,11 +31,11 @@ def test_xlsx_table_keeps_addresses_and_labels(cli, tmp_path):
     assert "## 1: 요약 (A1:A1)" in body and "## 2: Sheet1 (B3:K9)" in body
     lines = body.splitlines()
     row3 = next(line for line in lines if line.startswith("| 3 |"))
-    assert "쿠팡 변동" in row3 and "12.5% [값 0.125]" in row3 and "1,234,567 [값 1234567]" in row3 and "[=SUM(1,2)]" in row3
+    assert "쿠팡 변동" in row3 and "12.5% [value 0.125]" in row3 and "1,234,567 [value 1234567]" in row3 and "[=SUM(1,2)]" in row3
     assert any(line.startswith("| 9 |") and "먼 칸" in line for line in lines)
-    assert not any(line.startswith("| 4 |") for line in lines)  # 빈 행은 빼고 번호는 원래대로
+    assert not any(line.startswith("| 4 |") for line in lines)  # empty rows dropped, numbers kept as in the file
     header = next(line for line in lines if " B " in line and " J " in line)
-    assert " C " not in header  # 값이 없는 열은 뺀다
+    assert " C " not in header  # columns without values are dropped
 
 
 def test_xlsx_pages_selects_sheets(cli, tmp_path):
@@ -60,7 +60,7 @@ def test_stale_formula_cache_warning(cli, tmp_path):
     assert fresh["warnings"] == []
 
 
-# ---------- 이어 읽기 ----------
+# ---------- reading on ----------
 def test_chunks_join_back_to_the_whole(cli, tmp_path):
     import openpyxl
 
@@ -102,7 +102,7 @@ def test_pdf_pages_get_headers_and_options_are_explicit(cli, tmp_path, node_path
     head, body = split(cli("read", path, path_prefix=node_path, env=env))
     assert head["kind"] == "pdf" and head["page_count"] == 3 and head["page_basis"] == "physical"
     assert head["pages_returned"] == [1, 2]
-    assert body == "[p.1]\n첫 굵은 글 [그림]\n\n[p.2]\n둘"
+    assert body == "[p.1]\n첫 굵은 글 [image]\n\n[p.2]\n둘"
     logged = json.loads(log.read_text())
     assert logged["request"]["options"] == {"ocr": False, "images": False, "tableFormat": "gfm"}
     assert logged["request"]["file"] == str(path)
@@ -153,14 +153,14 @@ ICON_TABLE = "| 그룹 | 라벨 | 공시 |\n| --- | --- | --- |\n| 1 |  |  |\n| 
 
 
 def test_small_logo_beside_a_merged_contact_table_does_not_warn(cli, tmp_path, node_path, fake_kordoc):
-    # 쪽 끝의 작은 로고와 병합 칸이 있는 연락처 표는 값이 그림인 표가 아니다.
+    # A small logo at the page edge and a contact table with merged cells are not tables whose values are images.
     logo = b.write_pdf_with_image(tmp_path / "로고.pdf", image_size=(30, 30))
     env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, CONTACT_TABLE)])}
     assert split(cli("read", logo, path_prefix=node_path, env=env))[0]["warnings"] == []
 
 
 def test_small_icons_in_a_mostly_empty_table_still_warn(cli, tmp_path, node_path, fake_kordoc):
-    # 작은 아이콘이 값인 표(자사우대 35쪽의 모양)는 그림 면적이 작아도 칸이 대부분 비어 있다.
+    # A table whose values are small icons (the shape of self-preferencing p.35) is mostly empty cells even when the image area is small.
     icons = b.write_pdf_with_image(tmp_path / "아이콘.pdf", image_size=(30, 30))
     env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, ICON_TABLE)])}
     assert [w["code"] for w in split(cli("read", icons, path_prefix=node_path, env=env))[0]["warnings"]] == ["empty_cells_with_images"]
@@ -184,7 +184,7 @@ def test_layout_suspect_on_two_column_page(cli, tmp_path, node_path, fake_kordoc
 
 
 def test_many_column_page_is_not_multi_column(cli, tmp_path, node_path, fake_kordoc):
-    # 세로 틈이 여럿이면 다단이 아니라 표다.
+    # Several vertical gaps mean a table, not columns.
     lines = []
     for row in range(14):
         y = 650 - row * 20
@@ -217,7 +217,7 @@ def test_kordoc_warnings_are_moved_and_hidden_filter_is_dropped(cli, tmp_path, n
 
 
 def test_kordoc_ocr_messages_only_suggest_what_can_run(cli, tmp_path, node_path, fake_kordoc):
-    # 진짜 kordoc의 문구는 `--ocr`만 말하는데 그렇게 부르면 종료 코드 2다(독립 검토 재현).
+    # The real kordoc message names only `--ocr`, and calling that alone exits with 2 (reproduced in independent review).
     warnings = [
         {"code": "NEEDS_OCR", "message": "이미지 기반 PDF — ocr: true (CLI --ocr) 로 다시 파싱하면 읽습니다"},
         {"code": "SKIPPED_IMAGE", "message": "그림 속 글은 ocr: true / CLI --ocr 로 읽습니다", "page": 2},
@@ -225,7 +225,7 @@ def test_kordoc_ocr_messages_only_suggest_what_can_run(cli, tmp_path, node_path,
     env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, ""), (2, "글")], warnings=warnings)}
     head = split(cli("read", pdf(tmp_path / "a.pdf", "a " + LONG, "b " + LONG), path_prefix=node_path, env=env))[0]
     codes = {w["code"]: w for w in head["warnings"]}
-    assert codes["NEEDS_OCR"]["pages"] == [1, 2]  # 쪽 없는 경고는 읽은 쪽 전체를 말한다
+    assert codes["NEEDS_OCR"]["pages"] == [1, 2]  # a warning without a page speaks of all the pages read
     for warning in codes.values():
         assert "image" in warning["message"]
         assert "CLI --ocr" not in warning["message"] and "ocr: true" not in warning["message"]
@@ -246,7 +246,7 @@ def test_wide_page_range_is_refused_quickly(cli, tmp_path, command):
 
 def test_pages_out_of_range_says_the_count(cli, tmp_path, node_path, fake_kordoc):
     result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG, "b " + LONG), "--pages", "3", path_prefix=node_path)
-    assert result.code == 2 and "2쪽" in result.err
+    assert result.code == 2 and "page count is 2" in result.err
 
 
 @pytest.mark.parametrize("value", ["0", "x", "3-1", "1,,2", ""])
@@ -279,7 +279,7 @@ def test_pptx_slides_get_headers_and_picture_counts(cli, tmp_path, node_path, fa
     env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[(1, "하나 ![image](image_001.png)"), (2, "둘")], page_count=2)}
     head, body = split(cli("read", path, path_prefix=node_path, env=env))
     assert head["page_basis"] == "slide" and head["page_count"] == 2
-    assert body == "[p.1]\n하나 [그림]\n\n[p.2]\n둘"
+    assert body == "[p.1]\n하나 [image]\n\n[p.2]\n둘"
     assert head["image_pages"] == [{"page": 1, "images": 1, "image_area": None}]
 
 
@@ -305,7 +305,7 @@ def test_hwp_pages_use_rhwp_markdown_with_headers(cli, tmp_path, fake_rhwp):
     path = hwp(tmp_path / "a.hwp", "본문 " + LONG)
     env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1", "쪽2 **굵게** ![image 1](x_assets/x.bin)", "쪽3"])}
     head, body = split(cli("read", path, "--pages", "2-3", path_prefix=fake_rhwp, env=env))
-    assert body == "[p.2]\n쪽2 굵게 [그림]\n\n[p.3]\n쪽3"
+    assert body == "[p.2]\n쪽2 굵게 [image]\n\n[p.3]\n쪽3"
     assert head["page_basis"] == "estimated" and head["pages_returned"] == [2, 3] and head["page_count"] == 3
     assert head["image_pages"] == [{"page": 2, "images": 1, "image_area": None}]
     assert any(w["code"] == "table_may_span_pages" for w in head["warnings"])
@@ -318,8 +318,8 @@ def test_hwp_pages_without_rhwp_is_exit_4(cli, tmp_path):
 
 
 def test_long_file_name_is_read_through_a_short_link(cli, tmp_path, fake_rhwp):
-    # 어떤 파일 시스템에서는 rhwp의 출력 이름이 한도를 넘는다. 긴 이름을 도구에 넘기지 않는다.
-    name = "가" * 78 + ".hwp"  # 약 240바이트
+    # On some file systems rhwp's output name exceeds the limit. The long name is not passed to the tool.
+    name = "가" * 78 + ".hwp"  # about 240 bytes
     path = hwp(tmp_path / name, "본문 " + LONG)
     env = {"FAKE_RHWP_PAGES": json.dumps(["쪽1"]), "FAKE_RHWP_MAX_NAME": "32"}
     result = cli("read", path, "--pages", "1", path_prefix=fake_rhwp, env=env)
@@ -328,7 +328,7 @@ def test_long_file_name_is_read_through_a_short_link(cli, tmp_path, fake_rhwp):
     assert head["path"] == str(path)
 
 
-# ---------- 경로를 몰래 안 바꾼다 ----------
+# ---------- the path is never swapped behind the caller's back ----------
 def test_given_path_is_read_and_same_name_pdf_is_only_pointed_to(cli, tmp_path, node_path, fake_kordoc):
     source = hwpx(tmp_path / "보도.hwpx", "본문 " + LONG)
     twin = pdf(tmp_path / "보도.pdf", "pdf " + LONG)
@@ -341,7 +341,7 @@ def test_given_path_is_read_and_same_name_pdf_is_only_pointed_to(cli, tmp_path, 
     assert "pdf" not in alone
 
 
-# ---------- 실패와 종료 코드 ----------
+# ---------- failures and exit codes ----------
 def test_missing_path_and_folder_are_exit_2(cli, tmp_path):
     assert cli("read", tmp_path / "없다.pdf").code == 2
     assert cli("read", tmp_path).code == 2
@@ -383,7 +383,7 @@ def test_kordoc_failure_maps_to_exit_3(cli, tmp_path, node_path, fake_kordoc):
 
 
 def test_image_based_pdf_is_not_a_failure(cli, tmp_path, node_path, fake_kordoc):
-    # 글자층이 없는 PDF는 못 읽은 것이 아니라 그림으로 볼 문서다.
+    # A PDF without a text layer is not unreadable; it is a document to look at as images.
     env = {"FAKE_KORDOC_RESULT": json.dumps({"success": False, "error": "이미지 PDF", "code": "IMAGE_BASED_PDF"})}
     result = cli("read", pdf(tmp_path / "a.pdf", None, None), path_prefix=node_path, env=env)
     assert result.code == 0
@@ -424,7 +424,7 @@ def alive(pid):
 
 
 def test_hanging_kordoc_is_killed_with_descendants(tmp_path, home, node_path, fake_kordoc):
-    from documents import kordoc
+    from clerk import kordoc
 
     pidfile = tmp_path / "pid"
     environment = {**os.environ, "HOME": str(home), "PATH": f"{node_path}:/usr/bin:/bin", "FAKE_KORDOC_MODE": "hang", "FAKE_KORDOC_PIDFILE": str(pidfile)}
@@ -451,7 +451,7 @@ def test_hanging_kordoc_is_killed_with_descendants(tmp_path, home, node_path, fa
 
 
 def test_hanging_rhwp_is_killed_with_descendants(tmp_path):
-    from documents import rhwp
+    from clerk import rhwp
 
     script = tmp_path / "rhwp"
     pidfile = tmp_path / "pids"
@@ -464,7 +464,7 @@ def test_hanging_rhwp_is_killed_with_descendants(tmp_path):
         assert not alive(pid), pid
 
 
-# ---------- 예외 형식 ----------
+# ---------- exception formats ----------
 def test_kordoc_exceptions_are_tried(cli, tmp_path, node_path, fake_kordoc):
     env = {"FAKE_KORDOC_RESULT": kordoc_result(markdown="옛 문서 글")}
     old = tmp_path / "옛.hwp"
@@ -502,5 +502,5 @@ def test_options_for_the_wrong_format_are_exit_2(cli, tmp_path):
 
 def test_read_help_states_the_contract(cli):
     text = cli("read", "--help").out
-    for word in ["page_basis", "physical", "estimated", "empty_cells_with_images", "layout_suspect", "--no-tables", "쪽당", "종료 코드", "[p.N]"]:
+    for word in ["page_basis", "physical", "estimated", "empty_cells_with_images", "layout_suspect", "--no-tables", "per page", "Exit codes", "[p.N]"]:
         assert word in text, word

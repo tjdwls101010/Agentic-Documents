@@ -1,4 +1,4 @@
-"""대조, 순위, 스니펫, 쪽, 범위 보고."""
+"""Matching, ranking, snippets, pages, coverage report."""
 import json
 import os
 import re
@@ -14,11 +14,11 @@ CELL_LIMIT = 10
 FOLDER_LIMIT = 20
 _PAGE_TIMEOUT_MARGIN = 5.0
 _SPACES = re.compile(r"\s+")
-_DOCTOR_NOTE = "hwp·hwpx 쪽을 정하지 못한 파일이 있다(pages가 null). `doctor --fix`로 rhwp를 설치하거나 상태를 확인한다"
+_DOCTOR_NOTE = "pages could not be fixed for some hwp or hwpx files (pages is null). Install rhwp or check its state with `doctor --fix`"
 
 
 class UsageError(Exception):
-    """종료 코드 2로 끝낼 인자 오류."""
+    """A usage error that ends with exit code 2."""
 
 
 @dataclass(frozen=True)
@@ -32,7 +32,7 @@ class Query:
 
 @lru_cache(maxsize=8)
 def _patterns(text: str, is_regex: bool, line_wrapped: bool):
-    """(exact, loose)를 준다. 정규식은 두 자리가 같다."""
+    """Give (exact, loose). For a regex both are the same."""
     if is_regex:
         compiled = normalize.regex(text)
         return compiled, compiled
@@ -44,7 +44,7 @@ def validate(query: Query) -> None:
         try:
             _patterns(text, query.regex, False)
         except re.error as error:
-            raise UsageError(f"정규식 오류: {text}: {error}") from error
+            raise UsageError(f"regex error: {text}: {error}") from error
         except ValueError as error:
             raise UsageError(str(error)) from error
 
@@ -59,12 +59,12 @@ def _snippet(text: str, span: tuple, context: int) -> str:
 
 
 def _has_match(pattern, text: str) -> bool:
-    """길이 0인 일치(`z*`)는 일치로 치지 않는다."""
+    """A zero-length match (`z*`) does not count as a match."""
     return any(match.end() > match.start() for match in pattern.finditer(text))
 
 
 def _variant_spans(pattern, text: str, exact_spans: list) -> list:
-    """표기 일치 바깥에서 변형을 찾는다. 따로 세면 겹치는 자리에서 표기 일치 하나가 변형으로도 세진다."""
+    """Find variants outside the exact matches. Counted separately, one exact match would also count as a variant where they overlap."""
     spans = []
     position = 0
     for start, end in [*exact_spans, (len(text), len(text))]:
@@ -74,7 +74,7 @@ def _variant_spans(pattern, text: str, exact_spans: list) -> list:
 
 
 def _search_file(path: str, extracted, query: Query) -> dict:
-    """작업자 안에서 돈다. 본문 대신 일치 수와 스니펫 후보만 돌려준다."""
+    """Runs inside a worker. Returns only counts and snippet candidates, not the text."""
     exact_pattern, loose_pattern = _patterns(query.text, query.regex, extracted.line_wrapped)
     and_patterns = [_patterns(text, query.regex, extracted.line_wrapped)[1] for text in query.ands]
     unmet = list(and_patterns)
@@ -109,7 +109,7 @@ def _search_file(path: str, extracted, query: Query) -> dict:
 
 
 def _matching_pages(path: str, query: Query, binary: str) -> list:
-    """작업자 안에서 rhwp 쪽 글에 주 질의를 대조한다. 줄바꿈은 조판 줄이므로 넘는다. --and의 말은 쪽 표시에 쓰지 않는다."""
+    """Runs inside a worker: match the main query against rhwp's page text. Line breaks are typeset lines, so they are crossed. --and words are not used for pages."""
     pattern = _patterns(query.text, query.regex, True)[1]
     return [number for number, text in enumerate(rhwp.page_texts(path, binary), 1) if _has_match(pattern, normalize.fold(text))]
 
@@ -139,8 +139,8 @@ def _file_entry(path: str, found: dict) -> dict:
 
 
 def _merge_snippets(files, found_by_path, limit: int) -> list:
-    """exact를 먼저 두고 묶음 안의 같은 글은 한 번만 낸다."""
-    # 경로는 files에 있다. 스니펫마다 되풀이하면 출력의 절반이 경로가 되어 문맥 비용으로 돌아온다.
+    """Exact snippets first; the same text appears once per group."""
+    # The paths are in files. Repeating them in every snippet would make half the output paths and cost context.
     candidates = [{"file": index, **snippet} for index, entry in enumerate(files) for snippet in found_by_path[entry["path"]]["snippets"]]
     candidates.sort(key=lambda snippet: not snippet["exact"])
     picked = []
@@ -200,7 +200,7 @@ def _build_documents(targets, found_by_path, query: Query) -> list:
 
 
 def _resolve_hancom_pages(documents, query: Query, notes: list) -> None:
-    """반환하는 결과의 hwp·hwpx에 한해 rhwp로 쪽을 정한다. 각 파일은 자기 쪽만 말한다."""
+    """Fix pages with rhwp only for the hwp and hwpx files in the returned results. Each file states its own pages."""
     entries = {entry["path"]: entry for document in documents for entry in document["files"] if entry["kind"] in ("hwp", "hwpx")}
     if not entries:
         return
@@ -229,7 +229,7 @@ def _size(document: dict) -> int:
 
 
 def _fit(documents: list, max_chars: int) -> list:
-    """결과가 상한을 넘으면 자른다. 최소 한 건은 내보내 이어 받기가 항상 진행한다."""
+    """Cut the results when they exceed the limit. At least one is always returned so continuing always makes progress."""
     picked = []
     used = 0
     for document in documents:
@@ -248,7 +248,7 @@ def _by_folder(documents: list) -> dict:
     summary = dict(ordered[:FOLDER_LIMIT])
     rest = ordered[FOLDER_LIMIT:]
     if rest:
-        summary[f"(그 밖 {len(rest)}개 폴더)"] = sum(count for _, count in rest)
+        summary[f"({len(rest)} other folders)"] = sum(count for _, count in rest)
     return summary
 
 
@@ -265,7 +265,7 @@ def _scan_all(paths, glob, query: Query):
 
 
 def coverage_records(paths, glob, query: Query):
-    """`--coverage-only`: 결과 없이 범위 항목을 상한 없이 낸다."""
+    """`--coverage-only`: yield coverage items without results and without limit."""
     validate(query)
     _, coverage, _ = _scan_all(paths, glob, query)
     return coverage.records()

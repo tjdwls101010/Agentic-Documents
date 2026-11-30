@@ -1,4 +1,4 @@
-"""한컴 원본(hwp·hwpx)에서 글자, 수식, 그림 개수를 읽는다."""
+"""Read text, equations and image counts from Hancom originals (hwp, hwpx)."""
 import re
 import sys
 import zipfile
@@ -19,13 +19,13 @@ _INLINE_SPACE_ELEMENTS = {"tab", "lineBreak", "nbSpace", "fwSpace"}
 
 _TAG_PARA_TEXT = 67
 _TAG_EQUATION = 88
-# 이 코드들만 2바이트이고, 나머지 32 미만 제어 코드는 뒤에 값을 달고 16바이트를 차지한다.
+# Only these codes take 2 bytes; every other control code below 32 carries a value and takes 16 bytes.
 _NARROW_CONTROLS = frozenset({0, 10, 13, *range(24, 32)})
 _SPACE_CONTROLS = frozenset({9, 10, 30, 31})
 
 
 class DocumentError(Exception):
-    """닫힌 사유(encrypted, distribution, corrupt, unsupported, too_large)로 못 읽는다."""
+    """Cannot be read, for a closed reason (encrypted, distribution, corrupt, unsupported, too_large)."""
 
     def __init__(self, reason: str):
         super().__init__(reason)
@@ -42,7 +42,7 @@ def is_hwpx(names) -> bool:
 
 
 class _HwpxParagraphs:
-    """중첩 문단을 만나면 바깥 글을 먼저 내보내 두 문단이 합쳐지지 않게 한다."""
+    """When a nested paragraph starts, flush the outer text first so the two paragraphs do not merge."""
 
     def __init__(self):
         self.paragraphs = []
@@ -51,7 +51,7 @@ class _HwpxParagraphs:
         self._locals = {}
 
     def _local(self, name: str):
-        # 접두어를 믿지 않고 이름공간 URI의 끝(`…/paragraph`)으로 판별한다. 연도가 바뀐 이름공간도 받는다.
+        # Decide by the end of the namespace URI (`…/paragraph`), not the prefix. Namespaces with a different year are accepted too.
         local = self._locals.get(name)
         if local is None:
             uri, _, tail = name.rpartition(" ")
@@ -111,7 +111,7 @@ def hwpx_text(path) -> Text:
             if sizes and (max(sizes) > ENTRY_LIMIT or sum(sizes) > TOTAL_LIMIT):
                 raise DocumentError("too_large")
             names = {info.filename for info in infos}
-            # 배포용 문서는 본문이 암호화되어 XML로 읽히지 않는다. 손상과 가르려고 표지를 먼저 본다.
+            # A distribution document's body is encrypted and does not parse as XML. Check the marker first to tell it from corruption.
             if "META-INF/manifest.xml" in names and b"encryption-data" in archive.read("META-INF/manifest.xml"):
                 raise DocumentError("encrypted")
             sections = sorted((int(m.group(1)), name) for name in names if (m := _SECTION.match(name)))
@@ -185,7 +185,7 @@ def _inflate(raw: bytes, budget: int) -> bytes:
 
 
 def hwp_text(path) -> Text:
-    """CFB 파일을 읽는다. HWP가 아닌 CFB는 사유를 말한다."""
+    """Read a CFB file. A CFB that is not HWP gets a reason."""
     try:
         ole = olefile.OleFileIO(str(path))
     except olefile.OleFileError as error:
@@ -236,7 +236,7 @@ def hwp_text(path) -> Text:
 
 
 def cfb_kind(path) -> str | None:
-    """CFB 파일이 HWP(`hwp`)인지 구형 엑셀(`xls`)인지 본다. 그 밖과 손상은 None이다."""
+    """Tell whether a CFB file is HWP (`hwp`) or legacy Excel (`xls`). Anything else, and corruption, is None."""
     try:
         ole = olefile.OleFileIO(str(path))
     except olefile.OleFileError:
@@ -253,5 +253,5 @@ def cfb_kind(path) -> str | None:
 
 
 def is_hwp3(head: bytes) -> bool:
-    """HWP 3.x 바이너리는 CFB가 아니고 머리가 글자로 시작한다."""
+    """HWP 3.x binaries are not CFB and start with text."""
     return head.startswith(_HWP3_HEAD)

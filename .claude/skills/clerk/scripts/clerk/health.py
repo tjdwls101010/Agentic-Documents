@@ -1,9 +1,9 @@
-"""doctor: 필요한 도구의 상태를 말하고 고정 판을 설치한다."""
+"""doctor: report the state of the required tools and install the pinned versions."""
 from . import kordoc, rhwp
 
 
 class FixFailed(Exception):
-    """설치에 실패했다."""
+    """An install failed."""
 
 
 def run(*, fix: bool = False) -> dict:
