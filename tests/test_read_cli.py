@@ -784,3 +784,21 @@ def test_a_page_without_a_text_layer_left_out_of_a_plain_read_is_not_missing(cli
     assert all(w["code"] != "pages_missing" for w in head["warnings"])
     # the dropped picture page must still be named by a warning
     assert [w["pages"] for w in head["warnings"] if w["code"] == "images_not_in_text"] == [[1]]
+
+
+
+def test_a_dropped_page_no_warning_names_is_still_missing(cli, tmp_path, node_path, fake_kordoc):
+    # A small picture (under the 10% image warning) or a few words: dropping the page loses them, and nothing else says so.
+    small = b.write_pdf_with_image(tmp_path / "작은.pdf", text="", image_size=(50, 50))
+    short = b.write_pdf(tmp_path / "짧은.pdf", ["Due Friday"])
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[])}
+    for path in (small, short):
+        head = split(cli("read", path, "--pages", "1", path_prefix=node_path, env=env))[0]
+        assert [w["pages"] for w in head["warnings"] if w["code"] == "pages_missing"] == [[1]], path.name
+
+
+def test_image_pages_lists_only_pages_the_reader_returned(cli, tmp_path, node_path, fake_kordoc):
+    big = b.write_pdf_with_image(tmp_path / "큰.pdf", text="", image_size=(500, 600))
+    env = {"FAKE_KORDOC_RESULT": kordoc_result(pages=[])}
+    head = split(cli("read", big, "--pages", "1", path_prefix=node_path, env=env))[0]
+    assert head["image_pages"] == [] and [w["pages"] for w in head["warnings"] if w["code"] == "images_not_in_text"] == [[1]]
