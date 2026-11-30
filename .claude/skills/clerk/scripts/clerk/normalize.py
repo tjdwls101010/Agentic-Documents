@@ -28,7 +28,7 @@ def fold(text: str) -> str:
     return _NOT_COMPAT_JAMO.sub(_nfkc, text)
 
 
-def patterns(query: str, *, line_wrapped: bool) -> Patterns:
+def patterns(query: str, *, line_wrapped: bool, ignore_case: bool = False) -> Patterns:
     """Build the query's exact match and the match that also allows spaces between letters (loose).
 
     Variants with punctuation in between are not caught. line_wrapped is true for formats whose line breaks are typeset lines (PDF).
@@ -39,10 +39,11 @@ def patterns(query: str, *, line_wrapped: bool) -> Patterns:
     space = _ANY_SPACE if line_wrapped else _INLINE_SPACE
     exact = (space + "+").join(re.escape(word) for word in words)
     loose = (space + "*").join(re.escape(letter) for letter in "".join(words))
-    return Patterns(re.compile(exact), re.compile(loose))
+    flags = re.IGNORECASE if ignore_case else 0
+    return Patterns(re.compile(exact, flags), re.compile(loose, flags))
 
 
-def typeset_exact(query: str, *, strict: bool = True) -> re.Pattern:
+def typeset_exact(query: str, ignore_case: bool = False, *, strict: bool = True) -> re.Pattern:
     """The exact match on laid-out page text (rhwp), where a line break may fall inside a word: letters may be split by a line break but not by a space.
 
     rhwp keeps a source space before a line break, so strict requires a space between words; a bare line break between them marks words that had no space in the source. Not strict accepts any whitespace there.
@@ -51,7 +52,7 @@ def typeset_exact(query: str, *, strict: bool = True) -> re.Pattern:
     if not words:
         raise ValueError("the query is empty")
     between = r"[^\S\n]+\s*" if strict else r"\s+"
-    return re.compile(between.join("\n?".join(re.escape(letter) for letter in word) for word in words))
+    return re.compile(between.join("\n?".join(re.escape(letter) for letter in word) for word in words), re.IGNORECASE if ignore_case else 0)
 
 
 def document_stem(name: str) -> str:
@@ -60,6 +61,9 @@ def document_stem(name: str) -> str:
     return _SPACES.sub(" ", unicodedata.normalize("NFC", stem)).rstrip(". ")
 
 
-def regex(query: str) -> re.Pattern:
-    """A `--regex` query. Not folded; matched line by line against the folded text. An invalid regex raises re.error."""
-    return re.compile(query, re.M)
+def regex(query: str, ignore_case: bool = False) -> re.Pattern:
+    """A `--regex` query. Not folded; matched line by line against the folded text. An invalid regex raises re.error.
+
+    ignore_case adds re.IGNORECASE and leaves the pattern as written: folding its case would turn `\\D` into `\\d`.
+    """
+    return re.compile(query, re.M | (re.IGNORECASE if ignore_case else 0))

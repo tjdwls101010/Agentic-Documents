@@ -63,6 +63,8 @@ FAKE_RHWP = """#!{python}
 import json, os, sys, time
 args = sys.argv[1:]
 mode = os.environ.get("FAKE_RHWP_MODE", "ok")
+if os.environ.get("FAKE_RHWP_LOG") and args[:1] != ["--version"]:
+    open(os.environ["FAKE_RHWP_LOG"], "a").write(" ".join(args) + "\\n")
 if args[:1] == ["--version"]:
     print("rhwp v" + os.environ.get("FAKE_RHWP_VERSION", "0.8.7"))
     sys.exit(0)

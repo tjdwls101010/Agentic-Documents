@@ -4,7 +4,7 @@ import os
 import re
 import time
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from . import normalize, rhwp, scan
@@ -28,21 +28,26 @@ class Query:
     regex: bool = False
     snippets: int = 3
     context: int = 40
+    ignore_case: bool = False
+
+
+OUTPUTS = ("documents", "files", "count")
+FILES_LIMIT = 500
 
 
 @lru_cache(maxsize=8)
-def _patterns(text: str, is_regex: bool, line_wrapped: bool):
+def _patterns(text: str, is_regex: bool, line_wrapped: bool, ignore_case: bool = False):
     """Give (exact, loose). For a regex both are the same."""
     if is_regex:
-        compiled = normalize.regex(text)
+        compiled = normalize.regex(text, ignore_case)
         return compiled, compiled
-    return normalize.patterns(text, line_wrapped=line_wrapped)
+    return normalize.patterns(text, line_wrapped=line_wrapped, ignore_case=ignore_case)
 
 
 def validate(query: Query) -> None:
     for text in (query.text, *query.ands):
         try:
-            _patterns(text, query.regex, False)
+            _patterns(text, query.regex, False, query.ignore_case)
         except re.error as error:
             raise UsageError(f"regex error: {text}: {error}") from error
         except ValueError as error:
@@ -75,8 +80,8 @@ def _variant_spans(pattern, text: str, exact_spans: list) -> list:
 
 def _search_file(path: str, extracted, query: Query) -> dict:
     """Runs inside a worker. Returns only counts and snippet candidates, not the text."""
-    exact_pattern, loose_pattern = _patterns(query.text, query.regex, extracted.line_wrapped)
-    and_patterns = [_patterns(text, query.regex, extracted.line_wrapped)[1] for text in query.ands]
+    exact_pattern, loose_pattern = _patterns(query.text, query.regex, extracted.line_wrapped, query.ignore_case)
+    and_patterns = [_patterns(text, query.regex, extracted.line_wrapped, query.ignore_case)[1] for text in query.ands]
     unmet = list(and_patterns)
     exact_total = variant_total = 0
     units = []
@@ -115,12 +120,12 @@ def _matching_pages(path: str, query: Query, binary: str, exact: bool) -> list:
     """
     texts = [normalize.fold(text) for text in rhwp.page_texts(path, binary)]
     if query.regex:
-        patterns = [_patterns(query.text, True, True)[0]]
+        patterns = [_patterns(query.text, True, True, query.ignore_case)[0]]
     elif exact:
         # A bare line break between words is ambiguous; use it only when no page has the words with a real space.
-        patterns = [normalize.typeset_exact(query.text), normalize.typeset_exact(query.text, strict=False)]
+        patterns = [normalize.typeset_exact(query.text, query.ignore_case), normalize.typeset_exact(query.text, query.ignore_case, strict=False)]
     else:
-        patterns = [_patterns(query.text, False, True)[1]]
+        patterns = [_patterns(query.text, False, True, query.ignore_case)[1]]
     for pattern in patterns:
         found = [number for number, text in enumerate(texts, 1) if _has_match(pattern, text)]
         if found:
@@ -184,7 +189,7 @@ def _rank(document: dict) -> tuple:
 def _filename_pattern(query: Query):
     if query.ands:
         return None
-    return _patterns(query.text, query.regex, True)[1]
+    return _patterns(query.text, query.regex, True, query.ignore_case)[1]
 
 
 def _build_documents(targets, found_by_path, query: Query) -> list:
@@ -286,20 +291,37 @@ def coverage_records(paths, globs, query: Query):
     return coverage.records()
 
 
-def run(paths, globs, query: Query, *, limit: int = 20, offset: int = 0, max_chars: int = RESULTS_CHAR_LIMIT) -> dict:
+def _hit_files(documents) -> list:
+    """Every file with a body hit, most exact matches first, then most variants, then path."""
+    files = [{key: entry[key] for key in ("path", "kind", "exact", "spacing_variants")} for document in documents for entry in document["files"]]
+    return sorted(files, key=lambda entry: (-entry["exact"], -entry["spacing_variants"], entry["path"]))
+
+
+def run(paths, globs, query: Query, *, limit: int | None = None, offset: int = 0, max_chars: int = RESULTS_CHAR_LIMIT, output: str = "documents") -> dict:
+    """output: documents (groups with snippets and pages), files (one entry per file with a body hit, no snippets, no rhwp calls) or count (summary and coverage only)."""
     validate(query)
     globs = list(globs or ())  # read twice: for discovery and for the summary
+    if output != "documents":
+        query = replace(query, snippets=0)
     started = time.monotonic()
     discovery, coverage, found_by_path = _scan_all(paths, globs, query)
     documents = _build_documents(discovery.targets, found_by_path, query)
     notes = []
-    window = documents[offset : offset + limit]
-    picked = _fit(window, max_chars)
-    _resolve_hancom_pages(picked, query, notes)
-    picked = _fit(picked, max_chars)
-    next_position = offset + len(picked)
-    results = [{key: value for key, value in document.items() if not key.startswith("_")} for document in picked]
-    return {
+    if output == "documents":
+        window = documents[offset : offset + (limit or 20)]
+        picked = _fit(window, max_chars)
+        _resolve_hancom_pages(picked, query, notes)
+        picked = _fit(picked, max_chars)
+        listed = [{key: value for key, value in document.items() if not key.startswith("_")} for document in picked]
+        total = len(documents)
+    elif output == "files":
+        hits = _hit_files(documents)
+        listed = _fit(hits[offset : offset + (limit or FILES_LIMIT)], max_chars)
+        total = len(hits)
+    else:
+        listed, total = [], 0
+    next_position = offset + len(listed)
+    result = {
         "summary": {
             "globs": scan.parse_globs(globs)._asdict(),
             "query": query.text,
@@ -310,10 +332,14 @@ def run(paths, globs, query: Query, *, limit: int = 20, offset: int = 0, max_cha
             "filename_only_documents": sum(1 for d in documents if not d["files"]),
             "seconds": round(time.monotonic() - started, 1),
             "by_folder": _by_folder(documents),
-            "returned": len(results),
-            "next_offset": next_position if next_position < len(documents) else None,
+            "returned": len(listed),
+            "next_offset": next_position if next_position < total else None,
             "notes": notes,
         },
-        "results": results,
-        "coverage": coverage.summary(list_items=offset == 0),
     }
+    if output == "documents":
+        result["results"] = listed
+    elif output == "files":
+        result["files"] = listed
+    result["coverage"] = coverage.summary(list_items=offset == 0)
+    return result
