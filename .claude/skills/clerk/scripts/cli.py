@@ -101,7 +101,7 @@ Matching is case-sensitive unless -i is given. -i compiles the query, --and word
 A plain query counts exact matches and spacing variants separately. Variants with punctuation in between are not caught; use `--regex` for those.
 The match unit is the whole file for hwp, hwpx and docx, the page for pdf, the slide for pptx and the cell for xlsx. Words that cross a unit boundary are not found.
 A line break is a paragraph boundary and is not crossed. Only pdf line breaks are typeset lines and are crossed.
-Only text is seen. Text inside images is never found.
+Only text is seen. Text inside images is never found, nor the numbers plotted in Office charts or Word comments, which the text does not hold.
 
 Which files are read:
 Each PATH is a root; no PATH means the current folder. --glob is matched against a file's path relative to the root it was reached from (NFC, fnmatch, `*` also crosses `/`). A file reached from several roots or through symlinks is in scope if any of those paths is, is read once, and is reported under the smallest in-scope path whose name makes it a target (a `.txt` link to a PDF does not hide the PDF's own name), so the order of PATHs does not matter. Include and exclude globs are evaluated on each of those root-relative paths.
@@ -184,6 +184,7 @@ page_basis:
 By format:
   hwp, hwpx: without --pages, the whole document (no page markers in the text; page_count and image_pages come from rhwp). With --pages, rhwp's text for those pages (with page headings and page warnings); --pages all gives every page that way.
   pdf: page headings `[p.N]`. pptx: slide headings `[p.N]`. docx: has no pages, so --pages is an error; read on with --offset.
+  docx, pptx, xlsx: the numbers plotted in charts, Word comments and slide layout are not in the text.
   xlsx: per sheet, `## N: name (range)` and a table with column letters and row numbers. Empty rows and columns are dropped and the numbers stay as in the file. A cell shows its displayed value, `[value …]` when the stored value differs, and `[=…]` for a formula. A formula cell's value is the cache saved in the file and is not recalculated.
   HWP 3.x, .hml and .xls are attempted only (page_basis none).
 
@@ -215,7 +216,7 @@ By format:
   hwp, hwpx: draws the page with rhwp, long side up to 1568px. --pages is required. source is render, page_basis is estimated. Drawn with system fonts, so it may differ slightly from the original.
   When small text such as chart labels is not legible in the page image, redraw that region with --crop. There is no need to extract and enlarge the image file separately.
   pptx: extracts a slide's embedded images. --pages picks slides. source is embedded, page_basis is slide.
-  docx, xlsx: extracts all embedded images. page is null and --pages is an error. source is embedded, page_basis is none.
+  docx, xlsx: extracts all embedded images (Office pages are not drawn). page is null and --pages is an error. source is embedded, page_basis is none.
 
 Output (one JSON document): {"kind", "source", "page_basis", "images": [{"page", "path", "width", "height", "source_name"}], "skipped": [{"page", "source_name", "reason"}]}
 path is absolute. BMP is converted to PNG. Formats that cannot be opened, such as EMF and WMF, go to skipped (reason: unsupported_format, too_large).
