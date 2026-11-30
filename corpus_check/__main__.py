@@ -1,6 +1,6 @@
-"""`uv run python -m corpus_check docs [--vault 폴더] [--sample N]`
+"""`uv run python -m corpus_check <root> [--vault FOLDER] [--sample N]`
 
-스킬은 cli.py로만 부른다(실제 계약). 기대값은 스킬이 닿지 못하는 곳에서 온다: 같은 이름 PDF, rhwp, kordoc md.
+The skill is called through cli.py only (the real contract). Expectations come from where the skill cannot reach: same-named PDFs, rhwp, kordoc md.
 """
 import argparse
 import json
@@ -43,12 +43,12 @@ def cli(*args, **options):
 def search(query, root, *extra):
     completed = cli("search", query, root, *extra)
     if completed.returncode != 0:
-        raise SystemExit(f"search 실패({query}): {completed.stderr}")
+        raise SystemExit(f"search failed ({query}): {completed.stderr}")
     return json.loads(completed.stdout)
 
 
 def stream_all(root):
-    """text 명령으로 전체를 읽어 경로별 (단위, 글)로 모은다."""
+    """Read everything with the text command and collect (unit, text) per path."""
     started = time.monotonic()
     process = subprocess.Popen([sys.executable, str(CLI), "text", root], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="surrogateescape")
     documents = defaultdict(list)
@@ -62,7 +62,7 @@ def stream_all(root):
 
 
 def twins(documents):
-    """같은 폴더, 같은 줄기의 (한컴 경로들, PDF 경로)."""
+    """(Hancom paths, PDF path) for the same folder and the same stem."""
     groups = defaultdict(dict)
     for path in documents:
         folder, name = os.path.split(path)
@@ -80,12 +80,12 @@ _HANGUL_RUN = re.compile(r"[가-힣]{4,}")
 
 
 def hangul_runs(text):
-    """게이트의 어절: 한글 네 글자 이상의 연속. PDF 글자층의 문장부호·글머리 찌꺼기(`L“`, `\\uf000`, `ᆞ`)는 원본 글자가 아니다."""
+    """The gate's words: runs of four or more Hangul syllables. Punctuation and bullet debris in a PDF text layer (`L“`, `\\uf000`, `ᆞ`) are not original text."""
     return set(_HANGUL_RUN.findall(text))
 
 
 def pdf_recall(documents):
-    """같은 이름 PDF의 어절이 한컴 본문에 있는 비율. 게이트는 한글 연속으로 재고, 공백 어절 수치는 참고로 낸다."""
+    """Share of the same-named PDF's words found in the Hancom text. The gate is measured on Hangul runs; the space-separated word figure is given for reference."""
     gate_total = gate_missing = raw_total = raw_missing = files = 0
     samples = []
     pairs = twins(documents)
@@ -135,12 +135,12 @@ def parallel(function, items):
         return list(pool.map(function, items))
 
 
-# rhwp가 조판하며 앞에 붙이는 글머리표는 원본 글자가 아니다.
+# Bullets rhwp prepends while laying out are not original text.
 _GENERATED_BULLET = re.compile(r"^[ㅇ□○●■◦▸▪※\-·ㆍ◎◇◆▶►]+|^\d+\.")
 
 
 def rhwp_recall(documents, sample):
-    """rhwp 글자의 4자 이상 어절이 직접 파서 본문에 있는 비율."""
+    """Share of rhwp's words of 4+ characters found in the direct parser's text."""
     hancom = sorted(path for path in documents if path.lower().endswith((".hwp", ".hwpx")))
     random.Random(SEED).shuffle(hancom)
     chosen = hancom[:sample]
@@ -166,7 +166,7 @@ def rhwp_recall(documents, sample):
 
 
 def hit_agreement(documents, root, word):
-    """한 낱말의 파일별 적중을 rhwp 글자와 대조한다."""
+    """Compare one word's per-file hits with rhwp's text."""
     root = unicodedata.normalize("NFC", root)
     hancom = sorted(path for path in documents if path.lower().endswith((".hwp", ".hwpx")) and unicodedata.normalize("NFC", path).startswith(root))
 
@@ -193,7 +193,7 @@ def hit_agreement(documents, root, word):
 
 
 def page_accuracy(documents, sample):
-    """같은 이름 PDF의 물리 쪽을 기준으로 rhwp 쪽을 표본 대조한다. PDF 쪽도 진실은 아니고 기준선이다."""
+    """Sample-compare rhwp pages against the same-named PDF's physical pages. PDF pages are a baseline, not the truth."""
     pairs = []
     for group, pdf_path in twins(documents):
         for kind in ("hwp", "hwpx"):
@@ -235,7 +235,7 @@ def page_accuracy(documents, sample):
 
 
 def vault_recall(documents, vault):
-    """kordoc md의 4자 이상 어절이 직접 파서 본문에 있는 비율. md는 같은 줄기의 파일과 맞춘다."""
+    """Share of kordoc md's words of 4+ characters found in the direct parser's text. Each md is matched with the file of the same stem."""
     by_stem = defaultdict(list)
     for path in documents:
         if path.lower().endswith((".hwp", ".hwpx")):
@@ -261,9 +261,9 @@ def vault_recall(documents, vault):
 
 
 CASES = [
-    ("일등중사", "남운수 PDF에만 있다", lambda d: any(f["kind"] == "pdf" and "남운수" in r["document"] for r in d["results"] for f in r["files"]) and any(p.endswith(".hwpx") for r in d["results"] for p in r["other_files"])),
-    ("남운수 상병", "남운수 HWPX에만 있다", lambda d: any(f["kind"] == "hwpx" for r in d["results"] for f in r["files"])),
-    ("의료쇼핑", "줄바꿈 섞인 글이 HWPX·PDF 모두 걸린다", lambda d: any({"hwpx", "pdf"} <= {f["kind"] for f in r["files"]} and "마약류대책협의회" in r["document"] for r in d["results"])),
+    ("일등중사", "only in the 남운수 PDF", lambda d: any(f["kind"] == "pdf" and "남운수" in r["document"] for r in d["results"] for f in r["files"]) and any(p.endswith(".hwpx") for r in d["results"] for p in r["other_files"])),
+    ("남운수 상병", "only in the 남운수 HWPX", lambda d: any(f["kind"] == "hwpx" for r in d["results"] for f in r["files"])),
+    ("의료쇼핑", "text with an embedded line break hits both HWPX and PDF", lambda d: any({"hwpx", "pdf"} <= {f["kind"] for f in r["files"]} and "마약류대책협의회" in r["document"] for r in d["results"])),
 ]
 
 
@@ -275,7 +275,7 @@ def read_header(path, *extra):
 
 
 def warning_rates(root, sample):
-    """표본 PDF 전체를 읽어 경고가 얼마나 자주 울리는지 잰다."""
+    """Read whole sample PDFs and measure how often the warnings fire."""
     paths = sorted(os.path.join(folder, name) for folder, _, names in os.walk(root) for name in names if name.lower().endswith(".pdf"))
     random.Random(SEED).shuffle(paths)
     chosen = paths[:sample]
@@ -310,13 +310,13 @@ def _body(path, *extra):
     return completed.stdout.partition("\n")[2] if completed.returncode == 0 else ""
 
 
-# 대체 품질 문항의 도구 수준 길. 정답은 내장 Read로 확인했다(모델 수준은 평가에서 묻는다).
+# Tool-level paths of the replacement-quality items. Answers were checked with the built-in Read (the model level is asked in evaluation).
 QUALITY = [
-    ("바디워시 17쪽 헹굼 정도", ("251014_바디워시", ".pdf"), 17, "empty_cells_with_images", None),
-    ("자사우대 35쪽 그룹 3", ("260628_플랫폼", "붙임_", ".pdf"), 35, "empty_cells_with_images", None),
-    ("국민성장펀드 7쪽 인피니언의 나라", ("260211_본격", "별첨2", ".pdf"), 7, "empty_cells_with_images", None),
-    ("사례집 27쪽 연락처 오기재", ("260526_2025년", "2025 개인정보 분쟁조정 사례집.pdf"), 27, "layout_suspect", "보기 어렵다"),
-    ("가습기 20쪽 세척 표의 절", ("251030_가습기", ".pdf"), 20, "layout_suspect", "제품 세척 시 주의사항"),
+    ("body wash p.17 rinse rating", ("251014_바디워시", ".pdf"), 17, "empty_cells_with_images", None),
+    ("self-preferencing p.35 group 3", ("260628_플랫폼", "붙임_", ".pdf"), 35, "empty_cells_with_images", None),
+    ("National Growth Fund p.7 Infineon's country", ("260211_본격", "별첨2", ".pdf"), 7, "empty_cells_with_images", None),
+    ("case book p.27 wrong contact details", ("260526_2025년", "2025 개인정보 분쟁조정 사례집.pdf"), 27, "layout_suspect", "보기 어렵다"),
+    ("humidifier p.20 section of the cleaning table", ("251030_가습기", ".pdf"), 20, "layout_suspect", "제품 세척 시 주의사항"),
 ]
 
 
@@ -352,10 +352,10 @@ def run_cases(root):
 
 def main():
     parser = argparse.ArgumentParser(prog="corpus_check")
-    parser.add_argument("root", help="코퍼스 폴더")
-    parser.add_argument("--vault", help="kordoc md가 있는 폴더")
-    parser.add_argument("--sample", type=int, default=600, help="rhwp를 부르는 표본 수")
-    parser.add_argument("--warning-sample", type=int, default=400, help="경고 빈도를 잴 PDF 표본 수")
+    parser.add_argument("root", help="corpus folder")
+    parser.add_argument("--vault", help="folder holding kordoc md")
+    parser.add_argument("--sample", type=int, default=600, help="sample size for rhwp calls")
+    parser.add_argument("--warning-sample", type=int, default=400, help="PDF sample size for warning frequency")
     args = parser.parse_args()
     report = {}
     started = time.monotonic()

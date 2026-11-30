@@ -1,4 +1,4 @@
-"""파일 내용으로 형식을 가르고 부분별 글을 준다. 예외를 밖으로 내지 않는다."""
+"""Tell the format from file content and give the text by part. No exception escapes."""
 import os
 import zipfile
 from dataclasses import dataclass, field
@@ -12,11 +12,11 @@ _CFB_MAGIC = bytes.fromhex("D0CF11E0A1B11AE1")
 
 
 class UsageProblem(Exception):
-    """종료 코드 2: 인자가 틀렸다."""
+    """Exit code 2: the arguments are wrong."""
 
 
 class Unreadable(Exception):
-    """종료 코드 3: 대상 파일을 못 읽는다. code는 닫힌 사유다."""
+    """Exit code 3: the target file cannot be read. code is a closed reason."""
 
     def __init__(self, code: str, message: str):
         super().__init__(message)
@@ -25,14 +25,14 @@ class Unreadable(Exception):
 
 
 class ToolUnavailable(Exception):
-    """종료 코드 4: 필요한 도구가 없거나 실패했다."""
+    """Exit code 4: a required tool is missing or failed."""
 
 
 @dataclass
 class Extracted:
-    """parts는 (단위, 글) 목록이다. 대조 단위: hwp·hwpx·docx는 파일 전체(단위 None), PDF는 쪽 번호, pptx는 슬라이드 번호, xlsx는 칸(`시트번호:시트이름!셀`).
+    """parts is a list of (unit, text). The match unit is the whole file for hwp, hwpx and docx (unit None), the page number for PDF, the slide number for pptx and the cell for xlsx (`sheetNumber:sheetName!cell`).
 
-    줄바꿈은 문단 경계이고 line_wrapped가 참인 PDF만 조판 줄이다.
+    A line break is a paragraph boundary; only in PDF, where line_wrapped is true, is it a typeset line.
     """
 
     kind: str | None = None
@@ -44,7 +44,7 @@ class Extracted:
 
 
 def looks_like_document(head: bytes) -> bool:
-    """확장자를 모르는 파일을 열어 볼 값이 있는지 머리 바이트로 본다."""
+    """From the leading bytes, decide whether a file with an unknown extension is worth opening."""
     return head.startswith((b"PK\x03\x04", _CFB_MAGIC)) or b"%PDF-" in head[:1024]
 
 
@@ -53,7 +53,7 @@ def has_document_extension(path) -> bool:
 
 
 def sniff(path) -> str | None:
-    """내용으로 형식 이름을 준다. hwp, hwpx, pdf, docx, pptx, xlsx, 또는 kordoc에게만 맡길 hwp3, hml, xls. 어느 것도 아니면 None이다."""
+    """Give the format name from content: hwp, hwpx, pdf, docx, pptx, xlsx, or hwp3, hml, xls, which are left to kordoc alone. None when it is none of them."""
     path = os.fspath(path)
     with open(path, "rb") as stream:
         head = stream.read(1024)
@@ -131,5 +131,5 @@ def extract(path) -> Extracted:
         return Extracted(error=error.reason)
     except OSError:
         return Extracted(error="io")
-    except Exception:  # 낯선 파일 하나가 전체 검색을 멈추지 못하게 한다
+    except Exception:  # one unfamiliar file must not stop the whole search
         return Extracted(error="corrupt")

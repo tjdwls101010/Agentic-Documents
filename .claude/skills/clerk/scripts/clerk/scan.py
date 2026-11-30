@@ -1,4 +1,4 @@
-"""탐색, 묶음 키, 격리 실행, text 스트림."""
+"""Discovery, grouping key, isolated execution, the text stream."""
 import fnmatch
 import json
 import multiprocessing
@@ -14,7 +14,7 @@ from typing import NamedTuple
 from . import extract as extract_unit
 from . import normalize
 
-# 열지 않고 not_read로 보고한다. 구형 Office(doc·ppt·xls)는 도구가 없고 나머지는 rg와 Read가 맡는다.
+# Reported as not_read without opening. Legacy Office (doc, ppt, xls) has no tool here, and rg and Read handle the rest.
 NOT_TARGET_EXTENSIONS = frozenset(
     "zip 7z rar tar gz bz2 xz egg alz doc dot ppt pps pot xls xlt rtf odt ods odp "
     "jpg jpeg png gif bmp tif tiff webp svg heic ico emf wmf "
@@ -22,16 +22,16 @@ NOT_TARGET_EXTENSIONS = frozenset(
     "mp3 mp4 mov avi wmv mkv wav m4a "
     "py js ts sh c h cpp java go rs rb exe dmg".split()
 )
-NO_EXTENSION = "(없음)"
+NO_EXTENSION = "(none)"
 
 FILE_TIMEOUT = 60.0
 MAX_WORKERS = 8
-# 공백을 뺀 글자가 이보다 적으면 읽었어도 글이 없는 파일로 보고한다.
+# A file read with fewer non-space characters than this is reported as having no text.
 NO_TEXT_BELOW = 50
 
 
 class MissingPath(Exception):
-    """인자로 준 경로가 없다."""
+    """A path given as an argument does not exist."""
 
 
 class Target(NamedTuple):
@@ -64,8 +64,8 @@ class DocumentResult(NamedTuple):
 class Discovery:
     targets: list = field(default_factory=list)
     not_read: Counter = field(default_factory=Counter)
-    not_read_paths: list = field(default_factory=list)  # (경로, 확장자)
-    broken: list = field(default_factory=list)  # 깨진 링크와 열 수 없는 항목
+    not_read_paths: list = field(default_factory=list)  # (path, extension)
+    broken: list = field(default_factory=list)  # broken links and entries that cannot be opened
 
 
 def _extension(name: str) -> str:
@@ -75,7 +75,7 @@ def _extension(name: str) -> str:
 def _matches_glob(relative: str, glob: str | None) -> bool:
     if glob is None:
         return True
-    # 디스크 경로가 NFD일 수 있어 양쪽을 NFC로 맞춘다.
+    # Paths on disk may be NFD, so both sides are made NFC.
     return fnmatch.fnmatchcase(unicodedata.normalize("NFC", relative), unicodedata.normalize("NFC", glob))
 
 
@@ -134,7 +134,7 @@ class _Walker:
             child = name if path == os.curdir else os.path.join(path, name)
             child_relative = os.path.join(relative, name) if relative else name
             try:
-                child_status = os.stat(child)  # 심링크를 따라간다. 깨진 링크는 여기서 걸린다
+                child_status = os.stat(child)  # follows symlinks; broken links fail here
             except OSError:
                 self.found.broken.append(child)
                 continue
@@ -145,7 +145,7 @@ class _Walker:
 
 
 def discover(paths, glob: str | None = None) -> Discovery:
-    """파일과 폴더를 정렬 순서로 훑는다. 인자로 준 것은 숨김이어도 연다. 없는 인자는 MissingPath다."""
+    """Walk files and folders in sorted order. Arguments are opened even when hidden. A missing argument raises MissingPath."""
     walker = _Walker(glob)
     roots = [os.path.normpath(path) for path in paths] or ["."]
     statuses = []
@@ -163,19 +163,19 @@ def discover(paths, glob: str | None = None) -> Discovery:
 
 
 def document_key(path: str) -> tuple:
-    """같은 폴더에서 줄기가 같은 파일을 한 문서로 묶는 키다. 표시만 묶고 검색 범위는 바꾸지 않는다."""
+    """Key that groups files with the same stem in one folder as one document. It groups the display only; the search scope does not change."""
     folder, name = os.path.split(path)
     return unicodedata.normalize("NFC", folder), normalize.document_stem(name)
 
 
 def run_isolated(fn, items, *, timeout: float = FILE_TIMEOUT, args=()):
-    """파일마다 작업자에게 맡기고 끝난 순서로 돌려준다. 파일 하나가 전체를 멈추지 못한다.
+    """Hand each file to a worker and yield results in the order they finish. No single file can stop the whole run.
 
-    fn은 spawn 자식이 이름으로 불러올 수 있는 모듈 함수여야 한다. timeout은 파일 하나의 실행 시간이다.
+    fn must be a module-level function a spawn child can import by name. timeout is the run time for one file.
     """
-    # 성진: fork를 쓰면 macOS에서 자식이 objc 런타임에서 SIGABRT로 죽고 multiprocessing.Pool은 영원히 기다린다(실제 5분 멈춤). 그래서 spawn만 쓴다.
-    # 성진: 동시 수는 8에서 포화한다(4: 5.4초, 6: 3.9초, 8: 3.8초, 10: 3.6초). 코어가 많은 기계에서 달라지면 다시 잰다.
-    # 성진: 색인 없이 검색마다 원본을 읽는다(9,572개 약 15초). 폴더가 10배면 약 2~3분이므로 그때 저장 색인을 다시 본다.
+    # Seongjin: with fork, children on macOS die with SIGABRT in the objc runtime and multiprocessing.Pool waits forever (a real 5-minute hang). So only spawn is used.
+    # Seongjin: concurrency saturates at 8 (4: 5.4s, 6: 3.9s, 8: 3.8s, 10: 3.6s). Measure again on a machine with many more cores.
+    # Seongjin: every search reads the originals without an index (9,572 files in about 15s). At 10 times the folder size that is about 2-3 minutes; reconsider a stored index then.
     items = list(items)
     if not items:
         return
@@ -199,7 +199,7 @@ def run_isolated(fn, items, *, timeout: float = FILE_TIMEOUT, args=()):
             yield outcome
         finished = True
     finally:
-        # 중단(Ctrl-C, 받는 쪽이 닫힘)이면 남은 작업을 기다리지 않는다.
+        # On interruption (Ctrl-C, the reader closed) do not wait for the remaining work.
         if finished:
             pool.close()
         else:
@@ -215,9 +215,9 @@ def _document_worker(path: str, per_document, args):
 
 
 def map_documents(per_document, paths, *, args=()):
-    """파일마다 작업자 안에서 추출한 뒤 per_document(경로, 추출 결과, *args)를 부른다.
+    """Extract each file inside a worker, then call per_document(path, extracted, *args).
 
-    못 읽은 파일은 error에 닫힌 사유를 담아 돌려주고 나머지는 계속한다.
+    A file that cannot be read comes back with a closed reason in error, and the rest continue.
     """
     for outcome in run_isolated(_document_worker, paths, args=(per_document, args)):
         if outcome.failure:
@@ -233,7 +233,7 @@ def facts_of(path: str, extracted) -> FileFacts:
 
 
 class Coverage:
-    """이번 실행이 못 본 범위를 모은다."""
+    """Collect what this run did not see."""
 
     def __init__(self, item_limit: int = 5):
         self.item_limit = item_limit
@@ -251,7 +251,7 @@ class Coverage:
             self.add_failure(path, "io")
 
     def add_result(self, result: DocumentResult) -> bool:
-        """읽은 파일이면 참이다."""
+        """True when the file was read."""
         if result.error:
             self.add_failure(result.path, result.error)
             return False
@@ -270,7 +270,7 @@ class Coverage:
             self.embedded_files.append((facts.path, facts.embedded_images))
 
     def summary(self, *, list_items: bool = True) -> dict:
-        """list_items가 거짓이면 수만 준다. 같은 폴더를 이어 받을 때 같은 목록을 되풀이하지 않는다."""
+        """With list_items false, give counts only, so continuing over the same folder does not repeat the same lists."""
         limit = self.item_limit if list_items else 0
 
         def capped(items) -> tuple:
@@ -293,7 +293,7 @@ class Coverage:
         }
 
     def records(self):
-        """범위 항목을 상한 없이 하나씩 낸다(`--coverage-only`)."""
+        """Yield every coverage item, without limit (`--coverage-only`)."""
         for item in sorted(self.unreadable, key=lambda item: item["path"]):
             yield {"type": "unreadable", **item}
         for path in sorted(self.no_text):
@@ -324,7 +324,7 @@ def _text_of(path: str, extracted) -> str:
 
 
 def stream_text(paths, glob, out, err) -> None:
-    """뽑은 글을 파일마다 끝난 순서로 흘려보내고, 범위 보고를 끝에 err로 한 줄 낸다."""
+    """Stream each file's extracted text in the order files finish, then write the coverage report as one line to err."""
     discovery = discover(paths, glob)
     coverage = Coverage()
     coverage.add_discovery(discovery)

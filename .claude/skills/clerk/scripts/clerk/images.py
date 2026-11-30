@@ -1,4 +1,4 @@
-"""image: 쪽 그림과 내장 그림을 PNG로 만든다. `.clerk` 관리."""
+"""image: make page images and embedded images as PNG. Manages `.clerk`."""
 import contextlib
 import hashlib
 import io
@@ -18,13 +18,13 @@ _OLD_AFTER_SECONDS = 86400
 _MEMBER_LIMIT = 256 * 1024 * 1024
 _NAME_BYTES_LIMIT = 180
 _LONG_SIDE = 1568
-# rhwp는 1.0배에서 A4 긴 변이 1123px이라 차트를 읽기에 작다. --vlm-target은 키우지 않으므로 2배로 그려 줄인다.
+# At scale 1.0 rhwp draws an A4 long side of 1123px, too small to read charts. --vlm-target does not enlarge, so draw at 2x and shrink.
 _RHWP_SCALE = 2.0
 _RHWP_SCALE_LIMIT = 8.0
 _KEPT_FORMATS = {"PNG": ".png", "JPEG": ".jpg", "GIF": ".gif", "WEBP": ".webp"}
-_DOCTOR_HINT = "`doctor --fix`로 설치하거나 상태를 확인한다"
+_DOCTOR_HINT = "Install it or check its state with `doctor --fix`"
 _BAD_NAME = re.compile(r'[/\\\x00-\x1f]')
-# 이 스킬이 만든 그림의 이름. 기본 폴더에서도 이것만 지운다.
+# Names of the images this skill makes. Even in the default folder only these are deleted.
 _OWN_PICTURE = re.compile(r"[0-9a-f]{12}_.+\.(?:png|jpg|gif|webp)")
 
 
@@ -32,18 +32,18 @@ def _prepare_default_folder() -> Path:
     base = Path.cwd() / ".clerk"
     folder = base / "pages"
     if base.is_symlink() or folder.is_symlink():
-        # 링크를 따라가면 작업 폴더 밖에 쓰고 밖의 파일을 지우게 된다.
-        raise Unreadable("io", "작업 폴더의 .clerk가 심링크라 쓰지 않는다. `--out-dir`로 쓸 곳을 준다")
+        # Following the link would write outside the working folder and delete files there.
+        raise Unreadable("io", ".clerk in the working folder is a symlink, so nothing is written there. Give a destination with `--out-dir`")
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as error:
-        raise Unreadable("io", f"작업 폴더에 그림을 쓸 수 없다: {error}. `--out-dir`로 쓸 곳을 준다") from error
+        raise Unreadable("io", f"cannot write images in the working folder: {error}. Give a destination with `--out-dir`") from error
     ignore = base / ".gitignore"
     if not os.path.lexists(ignore):
         try:
             ignore.write_text("*\n", encoding="utf-8")
         except OSError:
-            pass  # 흔적 숨김을 못 해도 그림은 쓴다
+            pass  # images are written even if the trace cannot be hidden
     return folder
 
 
@@ -67,7 +67,7 @@ def _prefix(path: str) -> str:
 
 
 def _already_made(target: Path) -> bool:
-    """같은 파일의 같은 쪽을 이미 그렸는가. 그 자리의 심링크는 따라 쓰지 않게 치운다."""
+    """Was this page of this file already drawn? A symlink in its place is removed so it is not written through."""
     if target.is_symlink():
         target.unlink()
         return False
@@ -76,7 +76,7 @@ def _already_made(target: Path) -> bool:
 
 @contextlib.contextmanager
 def _replacing(target: Path):
-    """임시 파일에 쓰고 끝나면 바꿔 넣는다. 중단돼도 잘린 그림이 남지 않고, 그 자리의 링크를 따라 쓰지 않는다."""
+    """Write to a temporary file and swap it in at the end. An interruption leaves no truncated image, and a link in its place is not written through."""
     partial = target.with_name(target.name + ".part")
     if os.path.lexists(partial):
         partial.unlink()
@@ -98,7 +98,7 @@ def _size_of(path: Path) -> tuple:
 def _check_pages(pages, count: int) -> None:
     beyond = [page for page in pages if page > count]
     if beyond:
-        raise UsageProblem(f"--pages가 범위 밖이다: {beyond[0]}. 이 문서는 {count}쪽이다")
+        raise UsageProblem(f"--pages is out of range: {beyond[0]}. This document's page count is {count}")
 
 
 def _page_name(prefix: str, page: int, crop) -> str:
@@ -109,7 +109,7 @@ def _page_name(prefix: str, page: int, crop) -> str:
 
 
 def _shape_rendered(raw_path, target, crop) -> None:
-    """rhwp가 그린 쪽을 자르고 긴 변을 맞춰 target에 쓴다."""
+    """Crop the page rhwp drew, fit the long side and write it to target."""
     from PIL import Image
 
     with Image.open(raw_path) as image:
@@ -126,7 +126,7 @@ def _shape_rendered(raw_path, target, crop) -> None:
 
 def _render_pdf(path: str, pages, folder_of, prefix: str, crop) -> dict:
     if not pages:
-        raise UsageProblem("pdf는 --pages가 필요하다")
+        raise UsageProblem("pdf needs --pages")
     try:
         _check_pages(pages, pdf.page_count(path))
         folder = folder_of()
@@ -140,21 +140,21 @@ def _render_pdf(path: str, pages, folder_of, prefix: str, crop) -> dict:
                     width, height = pdf.render_page(path, page, partial, _LONG_SIDE, crop)
             images.append({"page": page, "path": str(target.resolve()), "width": width, "height": height, "source_name": None})
     except pdf.DocumentError as error:
-        raise Unreadable(error.reason, f"PDF를 열 수 없다: {error.reason}") from error
+        raise Unreadable(error.reason, f"cannot open the PDF: {error.reason}") from error
     except OSError as error:
-        raise Unreadable("io", f"그림을 쓸 수 없다: {error}. `--out-dir`로 쓸 곳을 준다") from error
+        raise Unreadable("io", f"cannot write the image: {error}. Give a destination with `--out-dir`") from error
     return {"kind": "pdf", "source": "render", "page_basis": "physical", "images": images, "skipped": []}
 
 
 def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) -> dict:
     if not pages:
-        raise UsageProblem(f"{kind}는 --pages가 필요하다. 쪽 번호는 `read` 머리 줄의 page_count와 `search`의 pages로 안다")
+        raise UsageProblem(f"{kind} needs --pages. Page numbers come from page_count in the `read` header and pages in `search`")
     error_reason = extract.extract(path).error
     if error_reason:
-        raise Unreadable(error_reason, f"읽을 수 없다: {error_reason}")
+        raise Unreadable(error_reason, f"cannot read: {error_reason}")
     binary = rhwp.find()
     if binary is None:
-        raise ToolUnavailable(f"쪽 그림에는 rhwp가 필요하다. {_DOCTOR_HINT}")
+        raise ToolUnavailable(f"page images need rhwp. {_DOCTOR_HINT}")
     try:
         _check_pages(pages, rhwp.page_count(path, binary))
         folder = folder_of()
@@ -172,9 +172,9 @@ def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) ->
             width, height = _size_of(target)
             images.append({"page": page, "path": str(target.resolve()), "width": width, "height": height, "source_name": None})
     except rhwp.ToolError as error:
-        raise ToolUnavailable(f"rhwp 실패: {error}. {_DOCTOR_HINT}") from error
+        raise ToolUnavailable(f"rhwp failed: {error}. {_DOCTOR_HINT}") from error
     except OSError as error:
-        raise Unreadable("io", f"그림을 쓸 수 없다: {error}. `--out-dir`로 쓸 곳을 준다") from error
+        raise Unreadable("io", f"cannot write the image: {error}. Give a destination with `--out-dir`") from error
     return {"kind": kind, "source": "render", "page_basis": "estimated", "images": images, "skipped": []}
 
 
@@ -185,7 +185,7 @@ def _safe_stem(name: str) -> str:
 
 
 def _write_member(path: str, member: str, page, folder: Path, prefix: str, used: set) -> dict:
-    """그림 항목 하나를 쓴다. 쓸 수 없으면 사유를 담은 skipped 항목을 준다."""
+    """Write one image entry. If it cannot be written, give a skipped entry with the reason."""
     from PIL import Image
 
     source_name = os.path.basename(member)
@@ -212,10 +212,10 @@ def _write_member(path: str, member: str, page, folder: Path, prefix: str, used:
                     if image_format in _KEPT_FORMATS:
                         partial.write_bytes(data)
                     else:
-                        image.save(partial, "PNG")  # BMP 등은 Read가 못 여니 PNG로 바꾼다
+                        image.save(partial, "PNG")  # Read cannot open BMP and the like, so convert to PNG
     except OSError as error:
         if isinstance(error, PermissionError):
-            raise Unreadable("io", f"그림을 쓸 수 없다: {error}. `--out-dir`로 쓸 곳을 준다") from error
+            raise Unreadable("io", f"cannot write the image: {error}. Give a destination with `--out-dir`") from error
         return {"skipped": {"page": page, "source_name": source_name, "reason": "unsupported_format"}}
     except (ValueError, SyntaxError, Image.DecompressionBombError):
         return {"skipped": {"page": page, "source_name": source_name, "reason": "unsupported_format"}}
@@ -247,29 +247,29 @@ def _embedded(path: str, kind: str, pages, folder_of, prefix: str) -> dict:
             basis = "slide"
         else:
             if pages:
-                raise UsageProblem(f"{kind}에는 쪽이 없다. 내장 그림을 모두 꺼낸다")
+                raise UsageProblem(f"{kind} has no pages. All embedded images are extracted")
             members = [(member, None) for member in ooxml.media_names(path, kind)]
             basis = "none"
         images, skipped = _collect(path, members, folder_of, prefix)
     except ooxml.DocumentError as error:
-        raise Unreadable(error.reason, f"읽을 수 없다: {error.reason}") from error
+        raise Unreadable(error.reason, f"cannot read: {error.reason}") from error
     return {"kind": kind, "source": "embedded", "page_basis": basis, "images": images, "skipped": skipped}
 
 
 def make_images(path: str, *, pages=None, out_dir=None, crop=None) -> dict:
     if not os.path.exists(path):
-        raise UsageProblem(f"없는 경로: {path}")
+        raise UsageProblem(f"no such path: {path}")
     if os.path.isdir(path):
-        raise UsageProblem(f"폴더는 받지 않는다. 파일을 준다: {path}")
+        raise UsageProblem(f"folders are not accepted. Give a file: {path}")
     try:
         kind = extract.sniff(path)
     except OSError as error:
-        raise Unreadable("io", f"파일을 읽을 수 없다: {error}") from error
+        raise Unreadable("io", f"cannot read the file: {error}") from error
     if kind is None or kind in ("hwp3", "hml", "xls"):
         if kind is None and extract.has_document_extension(path):
             reason = extract.extract(path).error or "not_a_document"
-            raise Unreadable(reason, f"읽을 수 없다: {reason}")
-        raise UsageProblem(f"대상 형식이 아니다(hwp·hwpx·pdf·docx·pptx·xlsx). 그림 파일은 Read로 바로 연다: {path}")
+            raise Unreadable(reason, f"cannot read: {reason}")
+        raise UsageProblem(f"not a target format (hwp, hwpx, pdf, docx, pptx, xlsx). Open image files with Read directly: {path}")
 
     def folder_of() -> Path:
         if out_dir is not None:
@@ -277,7 +277,7 @@ def make_images(path: str, *, pages=None, out_dir=None, crop=None) -> dict:
             try:
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as error:
-                raise Unreadable("io", f"--out-dir에 쓸 수 없다: {error}") from error
+                raise Unreadable("io", f"cannot write to --out-dir: {error}") from error
             return folder
         folder = _prepare_default_folder()
         _drop_old_pictures(folder)
@@ -285,7 +285,7 @@ def make_images(path: str, *, pages=None, out_dir=None, crop=None) -> dict:
 
     prefix = _prefix(path)
     if crop and kind not in ("pdf", "hwp", "hwpx"):
-        raise UsageProblem("--crop은 쪽을 그리는 pdf·hwp·hwpx 전용이다")
+        raise UsageProblem("--crop is only for pdf, hwp and hwpx, whose pages are drawn")
     if kind == "pdf":
         return _render_pdf(path, pages, folder_of, prefix, crop)
     if kind in ("hwp", "hwpx"):

@@ -1,4 +1,4 @@
-"""docx·pptx·xlsx 원본에서 글자, 슬라이드 순서, 셀 표시값, 내장 그림을 읽는다."""
+"""Read text, slide order, cell display values and embedded images from docx, pptx and xlsx originals."""
 import datetime as dt
 import itertools
 import posixpath
@@ -51,7 +51,7 @@ class Text(NamedTuple):
 
 
 class Slides(NamedTuple):
-    texts: list  # 표시 순서. 슬라이드마다 문단을 줄바꿈으로 이은 글
+    texts: list  # display order. Per slide, its paragraphs joined by line breaks
     images: int
 
 
@@ -64,12 +64,12 @@ class Cell:
 
     @property
     def line(self) -> str:
-        """표시값, 다르면 `[값 …]`, 수식이면 `[=…]`을 한 줄로 만든다."""
+        """One line of the displayed value, `[value …]` when the stored value differs, and `[=…]` for a formula."""
         pieces = []
         if self.display is not None:
             pieces.append(self.display)
             if self.raw is not None and self.raw != self.display:
-                pieces.append(f"[값 {self.raw}]")
+                pieces.append(f"[value {self.raw}]")
         if self.formula is not None:
             pieces.append(f"[{self.formula}]")
         return " ".join(pieces)
@@ -90,7 +90,7 @@ class Workbook(NamedTuple):
 
 
 class _Paragraphs:
-    """w:p와 a:p를 문단으로 삼는다. 글상자의 중첩 문단은 바깥 글과 합치지 않는다."""
+    """Take w:p and a:p as paragraphs. A text box's nested paragraph is not merged with the outer text."""
 
     def __init__(self):
         self.paragraphs = []
@@ -203,7 +203,7 @@ def docx_text(path) -> Text:
                 r"word/endnotes\d*\.xml",
                 r"word/header\d*\.xml",
                 r"word/footer\d*\.xml",
-                # 다이어그램의 같은 글이 drawing 파트에도 있어 data만 읽는다.
+                # A diagram's text is also in its drawing part, so only data is read.
                 r"word/diagrams/data\d*\.xml",
                 r"word/charts/chart\d*\.xml",
             ):
@@ -217,7 +217,7 @@ def docx_text(path) -> Text:
 
 
 def _relationships(archive, part: str) -> dict:
-    """파트의 관계를 {Id: (형식 끝말, 대상 파트 경로)}로 읽는다. 외부 대상은 뺀다."""
+    """Read a part's relationships as {Id: (type suffix, target part path)}. External targets are left out."""
     folder, _, name = part.rpartition("/")
     rels = f"{folder}/_rels/{name}.rels"
     found = {}
@@ -246,7 +246,7 @@ def _slide_order(archive) -> list:
 
     with archive.open("ppt/presentation.xml") as stream:
         _parser(start).ParseFile(stream)
-    # 슬라이드 ID가 가리키는 파트를 못 찾으면 그 슬라이드를 조용히 버리지 않고 손상으로 보고한다.
+    # If a slide ID points to a part that cannot be found, report corruption rather than silently dropping the slide.
     if any(rid not in relationships for rid in ids):
         raise DocumentError("corrupt")
     return [relationships[rid][1] for rid in ids]
@@ -274,7 +274,7 @@ _MEDIA_PREFIX = {"docx": "word/media/", "xlsx": "xl/media/", "pptx": "ppt/media/
 
 
 def media_names(path, kind: str) -> list:
-    """docx·xlsx의 내장 그림 항목 이름을 준다."""
+    """Give the names of the embedded image entries in docx and xlsx."""
     try:
         with _open_archive(path) as archive:
             prefix = _MEDIA_PREFIX[kind]
@@ -284,7 +284,7 @@ def media_names(path, kind: str) -> list:
 
 
 def slide_media(path) -> list:
-    """표시 순서대로 슬라이드마다 그 슬라이드가 관계로 가리키는 그림 항목 이름을 준다."""
+    """In display order, give for each slide the image entries its relationships point to."""
     try:
         with _open_archive(path) as archive:
             slides = []
@@ -297,7 +297,7 @@ def slide_media(path) -> list:
 
 
 def read_member(path, name: str, limit: int) -> bytes | None:
-    """zip 항목을 읽는다. 선언 크기가 limit을 넘으면 None이다."""
+    """Read a zip entry. None when its declared size exceeds limit."""
     try:
         with zipfile.ZipFile(path) as archive:
             if archive.getinfo(name).file_size > limit:
@@ -330,8 +330,8 @@ def _raw_text(value) -> str:
 
 
 def _display_text(value, number_format: str) -> str:
-    """파일이 보여 주는 값을 되살린다. 저장하면 형식 ID가 사용자 정의 번호로 바뀌므로 형식 문자열로 판단한다."""
-    # 성진: 날짜·백분율·천 단위만 되살리고 통화 기호나 조건부 형식은 원시값으로 둔다. 표시값 검색이 빠지는 실제 사례가 나오면 늘린다.
+    """Restore the value the file shows. Saving turns format IDs into custom numbers, so the format string decides."""
+    # Seongjin: only dates, percentages and thousands separators are restored; currency symbols and conditional formats stay raw. Extend it when a real case appears where searching the displayed value misses.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return _raw_text(value)
     section = (number_format or "").split(";")[0]
@@ -379,12 +379,12 @@ def _dimension(cells) -> str | None:
 
 
 def xlsx_workbook(path) -> Workbook:
-    """표시값과 수식을 함께 읽는다. 수식 칸의 값은 파일에 저장된 캐시이고 계산하지 않는다."""
+    """Read display values and formulas together. A formula cell's value is the cache saved in the file and is not recalculated."""
     import openpyxl
 
     with _open_archive(path) as archive:
         images = _count_media(archive.namelist(), "xl/media/")
-    # 확장자가 아니라 내용으로 판별했으므로 파일 객체로 넘긴다(openpyxl은 이름의 확장자를 검사한다).
+    # The format was decided by content, not extension, so pass file objects (openpyxl checks the extension of a name).
     with open(path, "rb") as value_file, open(path, "rb") as formula_file:
         try:
             with warnings.catch_warnings():
@@ -394,7 +394,7 @@ def xlsx_workbook(path) -> Workbook:
                 try:
                     sheets = []
                     for number, (value_sheet, formula_sheet) in enumerate(zip(values.worksheets, formulas.worksheets), 1):
-                        # 파일이 적어 둔 범위가 틀리면 칸이 잘린다. 범위를 믿지 않고 실제 칸을 읽는다.
+                        # If the file's recorded range is wrong, cells get cut. Do not trust the range; read the actual cells.
                         value_sheet.reset_dimensions()
                         formula_sheet.reset_dimensions()
                         cells = _sheet_cells(value_sheet, formula_sheet)
@@ -403,6 +403,6 @@ def xlsx_workbook(path) -> Workbook:
                 finally:
                     values.close()
                     formulas.close()
-        except Exception as error:  # openpyxl은 깨진 파일에 형식마다 다른 예외를 낸다(OSError 포함)
+        except Exception as error:  # openpyxl raises different exceptions per format on broken files (OSError included)
             raise DocumentError("corrupt") from error
     return Workbook(sheets, images, stale)

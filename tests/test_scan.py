@@ -1,4 +1,4 @@
-"""scan의 약속: 탐색 규칙, 묶음 키, 파일 하나가 전체를 멈추지 못하는 격리 실행."""
+"""scan's promise: discovery rules, the grouping key, and isolated execution where one file cannot stop the whole run."""
 import os
 import sys
 import unicodedata
@@ -24,7 +24,7 @@ def touch(path: Path, data: bytes = b"%PDF-1.4\n"):
 def test_document_extensions_are_targets_and_known_others_are_not_read(tmp_path):
     for name in ["a.hwp", "b.HWPX", "c.pdf", "d.docx", "e.pptx", "f.xlsx", "g.hwtx", "h.xlsm"]:
         touch(tmp_path / name)
-    # 내용이 PDF라도 알려진 비대상은 열지 않는다.
+    # Known non-targets are not opened even when their content is PDF.
     for name in ["x.zip", "y.jpg", "z.md", "w.doc", "v.xls"]:
         touch(tmp_path / name)
     found = scan.discover([str(tmp_path)])
@@ -40,12 +40,12 @@ def test_unknown_extension_is_decided_by_content(tmp_path):
     touch(tmp_path / "빈이름", b"plain")
     found = scan.discover([str(tmp_path)])
     assert rels(found) == ["잘린.hw", "잘린.pd", "확장자없음"]
-    assert found.not_read == {"xyz": 1, "(없음)": 1}
+    assert found.not_read == {"xyz": 1, "(none)": 1}
 
 
 def test_fifo_is_not_opened(tmp_path):
     os.mkfifo(tmp_path / "파이프.xyz")
-    found = scan.discover([str(tmp_path)])  # 열면 여기서 영원히 멈춘다
+    found = scan.discover([str(tmp_path)])  # opening it would hang here forever
     assert found.targets == []
 
 
@@ -92,7 +92,7 @@ def test_glob_matches_nfc_relative_path_and_star_crosses_slash(tmp_path):
     found = scan.discover([str(tmp_path)], glob="공정위*")
     assert [unicodedata.normalize("NFC", rel) for rel in rels(found)] == ["공정위/깊이/보도.pdf"]
     assert found.not_read == {"txt": 1}
-    # 출력 경로는 디스크 그대로다.
+    # Output paths are as on disk.
     assert nfd in found.targets[0].path
 
 
@@ -144,12 +144,12 @@ def test_empty_input_starts_nothing():
 
 
 def test_children_do_not_inherit_the_parent_state(monkeypatch):
-    # fork로 바꾸면 빨강이 된다. macOS에서 fork 자식은 objc 런타임에서 죽고 Pool은 영원히 기다린다.
+    # Switching to fork turns this red. On macOS a fork child dies in the objc runtime and Pool waits forever.
     monkeypatch.setattr(workers, "INHERITED_FROM_PARENT", True)
     assert outcomes(workers.inherited, ["x"])["x"] == (False, None)
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS 시스템 프레임워크 경로")
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS system framework path")
 def test_system_framework_is_usable_in_workers():
     assert outcomes(workers.objc_runtime, ["x", "y", "z"], timeout=30) == {k: ("ok", None) for k in "xyz"}
 

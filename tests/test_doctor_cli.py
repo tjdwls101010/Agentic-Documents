@@ -1,4 +1,4 @@
-"""doctor의 계약. 가짜 설치 경로로 상태 분기를 보고, 실제 설치는 test_real_tools.py가 본다."""
+"""doctor's contract. State branches are checked with fake install locations; test_real_tools.py checks a real install."""
 import json
 import os
 import stat
@@ -36,7 +36,7 @@ def test_installed_rhwp_takes_precedence(cli, home, fake_rhwp):
 
 
 def test_fix_failure_is_exit_4(cli, tmp_path, fake_rhwp):
-    # npm이 없으면 kordoc을 설치할 수 없다. 네트워크를 쓰지 않게 rhwp는 이미 맞는 판을 둔다.
+    # Without npm, kordoc cannot be installed. rhwp is already the right version so no network is used.
     result = cli("doctor", "--fix", path_prefix=fake_rhwp)
     assert result.code == 4 and result.err.strip()
 
@@ -48,5 +48,5 @@ def test_fix_leaves_what_is_already_right(cli, fake_rhwp, node_path, fake_kordoc
 
 def test_doctor_help_states_the_contract(cli):
     text = cli("doctor", "--help").out
-    for word in ["--fix", "rhwp", "kordoc", "OCR", "종료 코드", "~/.cache/documents"]:
+    for word in ["--fix", "rhwp", "kordoc", "OCR", "Exit codes", "~/.cache/documents"]:
         assert word in text, word

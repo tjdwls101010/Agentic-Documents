@@ -1,6 +1,6 @@
-"""extract 유닛의 약속: 내용으로 형식을 가르고, 부분별 글을 주고, 예외를 밖으로 내지 않는다.
+"""The extract unit's promise: tell the format by content, give text by part, let no exception escape.
 
-기대값의 출처: 손으로 쓴 합성 파일의 입력 문자열. 실물은 rhwp와 pdftotext로 본 값(시험 옆 주석).
+Where expectations come from: the input strings of hand-written synthetic files. For real files, values seen with rhwp and pdftotext (noted next to each test).
 """
 import datetime as dt
 from pathlib import Path
@@ -36,14 +36,14 @@ def test_hwpx_prefix_does_not_matter(tmp_path):
 
 
 def test_hwpx_nested_paragraph_is_not_merged_with_outer(tmp_path):
-    # 표가 든 문단. 문자열로 자르면 `의무화 노사정`이 한 문단으로 합쳐져 가짜 일치가 난다.
+    # A paragraph holding a table. Cutting by strings merges the two paragraphs asserted below into one and gives a false hit.
     xml = paragraph("의무화") .replace("</hp:run></hp:p>", "<hp:tbl><hp:tc><hp:subList><hp:p><hp:run><hp:t>노사정 합의안</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tbl></hp:run></hp:p>")
     result = extract.extract(b.write_hwpx(tmp_path / "a.hwpx", [b.hwpx_section(xml)]))
     assert body(result).split("\n") == ["의무화", "노사정 합의안"]
 
 
 def test_hwpx_text_continues_after_inline_children(tmp_path):
-    # 실물 `…제2차 마약류대책협의회…`의 모양: t 안에 lineBreak가 끼어 있다. 그 뒤의 글을 잃으면 안 된다.
+    # The shape of the real narcotics-council press release: a lineBreak sits inside t. The text after it must not be lost.
     xml = b.hwpx_section('<hp:p><hp:run><hp:t>18개 의원 의료쇼핑<hp:lineBreak/>**일반적으로<hp:tab/>성인<hp:nbSpace/>기준<hp:fwSpace/>1시간<hp:markpenEnd/>수면</hp:t></hp:run></hp:p>')
     assert body(extract.extract(b.write_hwpx(tmp_path / "a.hwpx", [xml]))) == "18개 의원 의료쇼핑 **일반적으로 성인 기준 1시간수면"
 
@@ -101,9 +101,9 @@ def test_hwpx_total_over_the_limit_is_too_large(tmp_path):
 # ---------- HWP ----------
 def test_hwp_reads_paragraphs_and_skips_control_payloads(tmp_path):
     records = [
-        b.hwp_paragraph("앞", (9,), "뒤"),  # 탭: 16바이트 제어이고 공백이 된다
-        b.hwp_paragraph("표 앞", (11,), "표 뒤"),  # 표 컨트롤: 16바이트이고 글이 없다
-        b.hwp_paragraph("줄", 10, "바꿈"),  # 2바이트 제어이고 공백이 된다
+        b.hwp_paragraph("앞", (9,), "뒤"),  # tab: a 16-byte control that becomes a space
+        b.hwp_paragraph("표 앞", (11,), "표 뒤"),  # table control: 16 bytes and no text
+        b.hwp_paragraph("줄", 10, "바꿈"),  # a 2-byte control that becomes a space
         b.hwp_paragraph("묶음", 30, "빈칸", 31, "고정", 24, "하이픈"),
     ]
     result = extract.extract(b.write_hwp(tmp_path / "a.hwp", [records]))
@@ -117,7 +117,7 @@ def test_hwp_rejoins_surrogate_pairs(tmp_path):
 
 
 def test_hwp_reads_long_records_and_all_sections(tmp_path):
-    long_text = "가" * 3000  # 6000바이트: 크기 칸이 0xfff를 넘어 확장 크기를 쓴다
+    long_text = "가" * 3000  # 6000 bytes: the size field exceeds 0xfff and the extended size is used
     result = extract.extract(b.write_hwp(tmp_path / "a.hwp", [[b.hwp_paragraph(long_text)], [b.hwp_paragraph("둘째 구역")]]))
     assert body(result).split("\n") == [long_text, "둘째 구역"]
 
@@ -157,7 +157,7 @@ def test_hwp_garbage_section_is_corrupt(tmp_path):
 
 
 def test_cfb_without_header_with_encrypted_package_is_encrypted(tmp_path):
-    # 암호 걸린 Office 파일의 실제 모양이다.
+    # The real shape of a password-protected Office file.
     path = b.write_cfb(tmp_path / "a.docx", {"EncryptionInfo": b"x", "EncryptedPackage": b"y"})
     assert extract.extract(path).error == "encrypted"
 
@@ -173,10 +173,10 @@ def test_hwp3_header_is_unsupported(tmp_path):
 
 
 def test_real_hwp_equation_matches_rhwp():
-    # 기대값 출처: `rhwp export-text`가 낸 수식 `보증금액= {하도급계약금액-계약상선급금} over {공사기간(개월수)} TIMES  4`
+    # Where the expectation comes from: the equation `rhwp export-text` gave for the real file, asserted verbatim below.
     text = body(extract.extract(FIXTURES / "equation_real.hwp"))
     assert "보증금액= {하도급계약금액-계약상선급금} over {공사기간(개월수)} TIMES  4" in text
-    assert "유강종합건설㈜가" in text  # 접기는 extract의 일이 아니다
+    assert "유강종합건설㈜가" in text  # folding is not extract's job
 
 
 # ---------- PDF ----------
@@ -186,11 +186,11 @@ def test_pdf_pages_are_units_and_marks_image_only_pages(tmp_path):
     assert result.kind == "pdf" and result.line_wrapped is True and result.error is None
     assert [unit for unit, _ in result.parts] == [1, 2, 3, 4]
     assert result.parts[0][1].strip() == long_text
-    assert result.image_only_pages == [2, 3]  # 공백 뺀 글자 20 미만
+    assert result.image_only_pages == [2, 3]  # fewer than 20 non-space characters
 
 
 def test_real_pdf_pages_match_pdftotext():
-    # 기대값 출처: `pdftotext -f N -l N two_pages_real.pdf -`
+    # Where the expectation comes from: `pdftotext -f N -l N two_pages_real.pdf -`
     result = extract.extract(FIXTURES / "two_pages_real.pdf")
     assert [unit for unit, _ in result.parts] == [1, 2]
     assert "소비자생활협동조합법 소관," in result.parts[0][1]
@@ -209,7 +209,7 @@ def test_garbage_pdf_is_corrupt(tmp_path):
     assert extract.extract(path).error == "corrupt"
 
 
-# ---------- 판별 ----------
+# ---------- detection ----------
 def test_content_decides_not_the_extension(tmp_path):
     hwpx_named_hwp = b.write_hwpx(tmp_path / "a.hwp", [b.hwpx_section(paragraph("내용은 HWPX"))])
     assert extract.extract(hwpx_named_hwp).kind == "hwpx"
@@ -284,7 +284,7 @@ def test_docx_reads_notes_headers_diagrams_and_charts(tmp_path):
             "word/header1.xml": wrap("w:hdr", "머리말말"),
             "word/footer2.xml": wrap("w:ftr", "꼬리말말"),
             "word/diagrams/data1.xml": drawing % "다이어그램말",
-            "word/diagrams/drawing1.xml": drawing % "다이어그램말",  # 같은 글의 그림본: 두 번 세지 않는다
+            "word/diagrams/drawing1.xml": drawing % "다이어그램말",  # the drawing copy of the same text: not counted twice
             "word/charts/chart1.xml": drawing % "차트말",
             "word/media/image1.png": b"x",
         }
@@ -391,10 +391,10 @@ def test_xlsx_cell_addresses_survive_sparse_rows(tmp_path):
 def test_xlsx_display_values_follow_the_format_string(tmp_path):
     found = cells(extract.extract(make_xlsx(tmp_path / "a.xlsx")))
     assert found["2:Sheet1!D3"].startswith("2026-05-01")
-    # 표시값과 원시값을 모두 찾을 수 있어야 한다.
-    assert found["2:Sheet1!E3"] == "12.5% [값 0.125]"
-    assert found["2:Sheet1!F3"] == "1,234,567 [값 1234567]"
-    assert found["2:Sheet1!G3"] == "50% [값 0.5]"
+    # Both the displayed value and the stored value must be findable.
+    assert found["2:Sheet1!E3"] == "12.5% [value 0.125]"
+    assert found["2:Sheet1!F3"] == "1,234,567 [value 1234567]"
+    assert found["2:Sheet1!G3"] == "50% [value 0.5]"
     assert found["2:Sheet1!K9"] == "2.5"
 
 
@@ -436,7 +436,7 @@ def test_zip_over_total_limit_is_too_large_for_ooxml(tmp_path):
 
 
 def test_pptx_without_presentation_relationships_is_corrupt(tmp_path):
-    # 관계 파일이 없으면 슬라이드를 하나도 못 찾는다. 빈 문서로 보고하면 조용히 내용을 잃는다.
+    # Without the relationships file no slide can be found. Reporting an empty document would silently lose content.
     path = make_pptx(tmp_path / "a.pptx", ["찾을 말"])
     with __import__("zipfile").ZipFile(path) as source:
         members = {name: source.read(name) for name in source.namelist() if name != "ppt/_rels/presentation.xml.rels"}

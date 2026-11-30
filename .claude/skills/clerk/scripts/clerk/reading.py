@@ -1,4 +1,4 @@
-"""read: 형식별 경로, 이어 읽기, 경고."""
+"""read: per-format paths, reading on, warnings."""
 import os
 import re
 import unicodedata
@@ -18,13 +18,13 @@ _EMPHASIS = re.compile(r"\*\*|</?u>")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _SEPARATOR_CELL = re.compile(r":?-+:?")
 
-# 성진: 값이 그림인 표를 잡는 휴리스틱이다. 머리 행을 뺀 데이터 행의 빈 칸이 이만큼이고 쪽에 그림이 있을 때, 그림이 쪽의 일정 비율을 넘거나 표의 칸이 많이 비어 있으면 경고한다.
-# 400개 PDF 약 2,030쪽 중 89쪽(4.4%)에서 울린다. 면적·비율 없이 그림과 빈 칸만 보면 128쪽이고, 줄어든 39쪽은 대부분 연락처 표와 작은 로고였다. 바디워시 17쪽, 자사우대 35쪽, 국민성장펀드 7쪽을 잡는다. 놓치거나 오경보가 쌓이면 다시 잰다.
+# Seongjin: a heuristic for tables whose values are images. It warns when the data rows (header row excluded) have this many empty cells and the page has images, and either the images cover a set share of the page or the table's cells are largely empty.
+# It fires on 89 of about 2,030 pages in 400 PDFs (4.4%). Images plus empty cells alone, without area or ratio, gives 128 pages; the 39 removed were mostly contact tables and small logos. It catches the body wash p.17, self-preferencing p.35 and National Growth Fund p.7. Re-measure when misses or false alarms build up.
 _EMPTY_CELLS_MIN = 2
 _IMAGE_AREA_MIN = 0.02
 _EMPTY_RATIO_MIN = 0.3
 _TABLE_ROWS_MIN = 3
-# 성진: 2열 표를 문장으로 오인한 쪽을 잡는 휴리스틱이다. 행이 이 수 이상이고 두 칸 모두 이 길이 이상인 행이 절반을 넘으면 경고한다(같은 표본 6쪽). 사례집 27쪽을 잡는다.
+# Seongjin: a heuristic for pages where prose was taken for a two-column table. It warns when a table has at least this many rows and more than half its rows have both cells at least this long (6 pages in the same sample). It catches the case book p.27.
 _SENTENCE_TABLE_ROWS_MIN = 4
 _SENTENCE_CELL_CHARS = 20
 
@@ -39,20 +39,20 @@ _KORDOC_CODES_TO_REASON = {
     "OUTPUT_TOO_LARGE": "too_large",
     "FILE_NOT_FOUND": "io",
 }
-# kordoc의 문구는 자기 CLI 옵션을 말한다. 이 도구에서 실행할 수 있는 길로 바꾼다.
+# kordoc's messages name its own CLI options. Replace them with the paths that work in this tool.
 _KORDOC_MESSAGES = {
-    "NEEDS_OCR": "글자층이 없다. `image`로 보거나 `--ocr --pages`로 읽는다",
-    "SKIPPED_IMAGE": "그림 영역의 내용이 글자로 나오지 않았다. `image`로 본다",
+    "NEEDS_OCR": "no text layer. Look with `image` or read with `--ocr --pages`",
+    "SKIPPED_IMAGE": "the content of an image region did not come out as text. Look with `image`",
 }
-_DOCTOR_HINT = "`doctor --fix`로 설치하거나 상태를 확인한다"
+_DOCTOR_HINT = "Install it or check its state with `doctor --fix`"
 _REASON_TEXT = {
-    "encrypted": "암호가 걸려 있다",
-    "distribution": "배포용 문서라 본문이 암호화되어 있다",
-    "corrupt": "파일이 손상되었다",
-    "not_a_document": "확장자와 달리 문서가 아니다",
-    "unsupported": "지원하지 않는 형식이다",
-    "too_large": "풀면 너무 커서 읽지 않았다",
-    "io": "파일을 읽을 수 없다",
+    "encrypted": "it is password-protected",
+    "distribution": "it is a distribution document and its body is encrypted",
+    "corrupt": "the file is corrupt",
+    "not_a_document": "despite its extension it is not a document",
+    "unsupported": "the format is not supported",
+    "too_large": "it is too large once decompressed, so it was not read",
+    "io": "the file cannot be read",
 }
 
 
@@ -70,8 +70,8 @@ def _unreadable(code: str) -> Unreadable:
 
 
 def clean_markdown(markdown: str) -> str:
-    """그림 표기를 `[그림]`으로 바꾸고 강조 표기를 지운다."""
-    text = _IMAGE_MARK.sub("[그림]", markdown)
+    """Turn image marks into `[image]` and remove emphasis marks."""
+    text = _IMAGE_MARK.sub("[image]", markdown)
     text = _EMPHASIS.sub("", text)
     return _BLANK_LINES.sub("\n\n", text).strip("\n")
 
@@ -91,7 +91,7 @@ def _tables(markdown: str) -> list:
 
 
 def _empty_cell_stats(markdown: str) -> tuple:
-    """데이터 행의 빈 칸 수와, 표 가운데 가장 큰 빈 칸 비율을 준다."""
+    """Give the number of empty cells in data rows and the highest empty-cell ratio among the tables."""
     total = 0
     highest = 0.0
     for rows in _tables(markdown):
@@ -130,9 +130,9 @@ def _heuristic_warnings(markdown_by_page: dict, images_by_page: dict, multi_colu
     layout_pages = sorted({*multi_column_pages, *(page for page, text in markdown_by_page.items() if _has_sentence_table(text))})
     warnings = []
     if empty_pages:
-        warnings.append(_warning("empty_cells_with_images", empty_pages, "쪽에 그림이 있고 표에 빈 칸이 있다. 값이 그림일 수 있으니 `image`로 본다"))
+        warnings.append(_warning("empty_cells_with_images", empty_pages, "the page has images and a table with empty cells. The values may be images; look with `image`"))
     if layout_pages:
-        warnings.append(_warning("layout_suspect", layout_pages, "다단이나 2쪽 펼침을 표로 오인했거나 읽기 순서가 섞였을 수 있다. `--no-tables`나 `image`로 본다"))
+        warnings.append(_warning("layout_suspect", layout_pages, "columns or a two-page spread may have been taken for a table, or the reading order is mixed. Look with `--no-tables` or `image`"))
     return warnings
 
 
@@ -148,7 +148,7 @@ def _kordoc_warnings(raw: list, pages_read=()) -> list:
             entry["pages"].append(page)
     for entry in merged.values():
         entry["pages"].sort()
-    # 문서 전체에 대한 OCR 경고는 쪽을 달지 않는다. 읽은 쪽 전체에 대한 말이다.
+    # An OCR warning about the whole document carries no page. It speaks of all the pages read.
     if "NEEDS_OCR" in merged and not merged["NEEDS_OCR"]["pages"]:
         merged["NEEDS_OCR"]["pages"] = sorted(pages_read)
     return list(merged.values())
@@ -170,7 +170,7 @@ def _same_name_pdf(path: str) -> str | None:
 def _check_pages(pages, count: int) -> None:
     beyond = [page for page in pages if page > count]
     if beyond:
-        raise UsageProblem(f"--pages가 범위 밖이다: {beyond[0]}. 이 문서는 {count}쪽이다")
+        raise UsageProblem(f"--pages is out of range: {beyond[0]}. This document's page count is {count}")
 
 
 def _kordoc_parse(path: str, options: dict, *, timeout: float = kordoc.DEFAULT_TIMEOUT) -> kordoc.Parsed:
@@ -185,7 +185,7 @@ def _failure_reason(failure: kordoc.ParseFailure) -> Unreadable:
 
 
 def _join_pages(markdown_by_page: dict) -> tuple:
-    """쪽 머리를 붙여 조립한다. 쪽마다 조립된 글의 (시작, 끝) 위치도 준다."""
+    """Assemble the pages with page headings. Also give each page's (start, end) position in the assembled text."""
     pieces = []
     spans = {}
     position = 0
@@ -204,8 +204,8 @@ class _Assembled(NamedTuple):
     page_count: int | None
     page_basis: str
     text: str
-    spans: dict  # 쪽 -> 조립된 글의 위치. 쪽이 없는 문서는 비어 있다
-    images: dict  # 쪽 -> {"images", "image_area"}, 모르면 None
+    spans: dict  # page -> position in the assembled text. Empty for documents without pages
+    images: dict  # page -> {"images", "image_area"}, None when unknown
     warnings: list
     extra: dict
 
@@ -230,9 +230,9 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
     except kordoc.ParseFailure as failure:
         if failure.code != "IMAGE_BASED_PDF":
             raise _failure_reason(failure) from failure
-        # 글자층이 없는 PDF는 못 읽은 것이 아니라 그림으로 볼 문서다.
+        # A PDF without a text layer is not unreadable; it is a document to look at as images.
         selected = list(pages) if pages else list(range(1, count + 1))
-        warning = _warning("NEEDS_OCR", selected, "글자층이 없다. `image`로 보거나 `--ocr --pages`로 읽는다")
+        warning = _warning("NEEDS_OCR", selected, "no text layer. Look with `image` or read with `--ocr --pages`")
         return _Assembled("pdf", count, "physical", "", {}, {}, [warning], {})
     markdown = {number: clean_markdown(text) for number, text in parsed.pages}
     raw_markdown = dict(parsed.pages)
@@ -268,17 +268,17 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
     binary = rhwp.find()
     if pages:
         if binary is None:
-            raise ToolUnavailable(f"쪽을 지정해 읽으려면 rhwp가 필요하다. {_DOCTOR_HINT}")
+            raise ToolUnavailable(f"reading by page needs rhwp. {_DOCTOR_HINT}")
         try:
             count = rhwp.page_count(path, binary)
             _check_pages(pages, count)
             found = rhwp.markdown_pages(path, binary, pages)
         except rhwp.ToolError as error:
-            raise ToolUnavailable(f"rhwp 실패: {error}. {_DOCTOR_HINT}") from error
+            raise ToolUnavailable(f"rhwp failed: {error}. {_DOCTOR_HINT}") from error
         raw = {page: found.pages.get(page, "") for page in pages}
         text, spans = _join_pages({page: clean_markdown(value) for page, value in raw.items()})
         images = _image_counts(raw)
-        warnings = [_warning("table_may_span_pages", list(pages), "쪽에 걸친 표는 쪽마다 통째로 나올 수 있다")]
+        warnings = [_warning("table_may_span_pages", list(pages), "a table spanning pages may appear whole on each page")]
         warnings += _heuristic_warnings(raw, images)
         return _Assembled(kind, count, "estimated", text, spans, images, warnings, {})
     try:
@@ -288,19 +288,19 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
     text = clean_markdown(parsed.markdown)
     warnings = _kordoc_warnings(parsed.warnings)
     if binary is None:
-        warnings.append(_warning("page_count_unavailable", [], f"쪽 수와 그림 쪽을 모른다. {_DOCTOR_HINT}"))
+        warnings.append(_warning("page_count_unavailable", [], f"the page count and pages with images are unknown. {_DOCTOR_HINT}"))
         return _Assembled(kind, None, "none", text, {}, None, warnings, {})
     try:
         found = rhwp.markdown_pages(path, binary)
     except rhwp.ToolError as error:
-        warnings.append(_warning("page_count_unavailable", [], f"쪽 수와 그림 쪽을 모른다: {error}. {_DOCTOR_HINT}"))
+        warnings.append(_warning("page_count_unavailable", [], f"the page count and pages with images are unknown: {error}. {_DOCTOR_HINT}"))
         return _Assembled(kind, None, "none", text, {}, None, warnings, {})
     return _Assembled(kind, found.page_count, "estimated", text, {}, _image_counts(found.pages), warnings, {})
 
 
 def _read_docx(path: str, pages) -> _Assembled:
     if pages:
-        raise UsageProblem("docx에는 쪽이 없다. `--offset`으로 이어 읽는다")
+        raise UsageProblem("docx has no pages. Read on with `--offset`")
     _validate_by_extract(path)
     try:
         parsed = _kordoc_parse(path, {})
@@ -332,7 +332,7 @@ def _escape_cell(text: str) -> str:
 
 
 def _sheet_markdown(sheet) -> str:
-    title = f"## {sheet.number}: {sheet.name}" + (f" ({sheet.dimension})" if sheet.dimension else " (빈 시트)")
+    title = f"## {sheet.number}: {sheet.name}" + (f" ({sheet.dimension})" if sheet.dimension else " (empty sheet)")
     if not sheet.cells:
         return title
     rows = {}
@@ -340,7 +340,7 @@ def _sheet_markdown(sheet) -> str:
         letters = re.match(r"[A-Z]+", cell.address).group()
         rows.setdefault(int(cell.address[len(letters) :]), {})[letters] = _escape_cell(cell.line)
     columns = sorted({letters for row in rows.values() for letters in row}, key=lambda letters: (len(letters), letters))
-    lines = [title, "| 행 | " + " | ".join(columns) + " |", "| --- | " + " | ".join("---" for _ in columns) + " |"]
+    lines = [title, "| row | " + " | ".join(columns) + " |", "| --- | " + " | ".join("---" for _ in columns) + " |"]
     for number in sorted(rows):
         lines.append(f"| {number} | " + " | ".join(rows[number].get(letters, "") for letters in columns) + " |")
     return "\n".join(lines)
@@ -367,14 +367,14 @@ def _read_xlsx(path: str, pages) -> _Assembled:
         position += len(piece)
     warnings = []
     if workbook.stale_formula_cache:
-        warnings.append(_warning("stale_formula_cache", [], "통합 문서가 열 때 다시 계산하도록 표시되어 있다. 수식 칸의 값은 저장된 캐시이고 계산 결과로 단정할 수 없다"))
+        warnings.append(_warning("stale_formula_cache", [], "the workbook is marked to recalculate when opened. Formula cell values are the saved cache and cannot be taken as calculated results"))
     extra = {"sheets": [{"n": sheet.number, "name": sheet.name, "dimension": sheet.dimension} for sheet in workbook.sheets]}
     return _Assembled("xlsx", count, "sheet", "\n\n".join(pieces), spans, {}, warnings, extra)
 
 
 def _read_by_kordoc_only(path: str, kind: str, pages) -> _Assembled:
     if pages:
-        raise UsageProblem(f"{kind}에는 쪽을 정할 도구가 없다. `--offset`으로 이어 읽는다")
+        raise UsageProblem(f"{kind} has no tool to fix pages. Read on with `--offset`")
     try:
         parsed = _kordoc_parse(path, {})
     except kordoc.ParseFailure as failure:
@@ -384,9 +384,9 @@ def _read_by_kordoc_only(path: str, kind: str, pages) -> _Assembled:
 
 def _kind_of(path: str) -> str:
     if not os.path.exists(path):
-        raise UsageProblem(f"없는 경로: {path}")
+        raise UsageProblem(f"no such path: {path}")
     if os.path.isdir(path):
-        raise UsageProblem(f"폴더는 읽지 않는다. 파일을 준다: {path}")
+        raise UsageProblem(f"folders are not read. Give a file: {path}")
     try:
         kind = extract.sniff(path)
     except OSError as error:
@@ -394,19 +394,19 @@ def _kind_of(path: str) -> str:
     if kind is not None:
         return kind
     if extract.has_document_extension(path):
-        # 확장자는 문서인데 내용이 아니다. 왜 못 읽는지 판별기에게 듣는다.
+        # The extension says document but the content is not. Ask the extractor why it cannot be read.
         raise _unreadable(extract.extract(path).error or "not_a_document")
-    raise UsageProblem(f"대상 형식이 아니다(hwp·hwpx·pdf·docx·pptx·xlsx). 평문이나 그림은 Read로 연다: {path}")
+    raise UsageProblem(f"not a target format (hwp, hwpx, pdf, docx, pptx, xlsx). Open plain text and images with Read: {path}")
 
 
 def read(path: str, *, pages=None, no_tables: bool = False, ocr: bool = False, offset: int = 0, max_chars: int = DEFAULT_MAX_CHARS) -> Reading:
     kind = _kind_of(path)
     if no_tables and kind != "pdf":
-        raise UsageProblem("--no-tables는 pdf 전용이다")
+        raise UsageProblem("--no-tables is for pdf only")
     if ocr and kind != "pdf":
-        raise UsageProblem("--ocr은 pdf 전용이다. 다른 형식의 그림 속 글자는 `image`로 본다")
+        raise UsageProblem("--ocr is for pdf only. For text inside images in other formats, look with `image`")
     if ocr and not pages:
-        raise UsageProblem("--ocr에는 --pages가 필요하다(쪽당 1~3초가 든다)")
+        raise UsageProblem("--ocr needs --pages (it takes 1-3 seconds per page)")
     if kind == "pdf":
         assembled = _read_pdf(path, pages, no_tables, ocr)
     elif kind in ("hwp", "hwpx"):
@@ -430,7 +430,7 @@ def _finish(path: str, assembled: _Assembled, offset: int, max_chars: int) -> Re
     if assembled.images is None:
         image_pages = None
     else:
-        # 쪽이 있는 형식은 이번 조각의 쪽만 말해 머리 줄이 쪽 수에 비례해 자라지 않게 한다.
+        # Formats with pages report only this chunk's pages, so the header line does not grow with the page count.
         visible = returned if assembled.spans else sorted(assembled.images)
         image_pages = [{"page": page, **assembled.images[page]} for page in visible if page in assembled.images]
     header = {

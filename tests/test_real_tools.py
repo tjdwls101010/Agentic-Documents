@@ -1,4 +1,4 @@
-"""진짜 rhwp·kordoc으로 여섯 형식을 실제로 읽는다. `uv run --group test pytest -q -m slow`."""
+"""Read the six formats for real with the real rhwp and kordoc. `uv run --group test pytest -q -m slow`."""
 import json
 import os
 import shutil
@@ -44,10 +44,10 @@ def test_real_hwp_whole_and_pages():
 
 
 def test_real_hwpx():
-    # 합성 HWPX는 rhwp·kordoc이 받아들이는 전체 형식이 아니라 실물로 본다.
+    # A synthetic HWPX is not the full format rhwp and kordoc accept, so a real file is used.
     real_files = sorted(DOCS.glob("공정거래위원회/250722_유강*/*.hwpx"))
     if not real_files:
-        pytest.skip("docs가 없다")
+        pytest.skip("docs is missing")
     head, body = split(real("read", real_files[0], "--pages", "1"))
     assert head["kind"] == "hwpx" and body.startswith("[p.1]\n") and "유강종합건설" in body
     head, body = split(real("read", real_files[0]))
@@ -98,7 +98,7 @@ def test_real_image_of_hwp_page(tmp_path):
 
 
 def test_real_long_name_image(tmp_path):
-    # 83자는 249바이트다. rhwp의 출력 이름(`…_001.md`)이 파일 이름 한도 255바이트를 넘는다.
+    # 83 characters are 249 bytes. rhwp's output name (`…_001.md`) exceeds the 255-byte file name limit.
     long_name = tmp_path / ("가" * 83 + ".hwp")
     shutil.copy(FIXTURES / "equation_real.hwp", long_name)
     data = json.loads(real("image", long_name, "--pages", "1", cwd=tmp_path).stdout)
@@ -124,7 +124,7 @@ def test_real_kordoc_read_of_encrypted_is_exit_3():
     assert completed.returncode == 3 and json.loads(completed.stdout)["error"]["code"] == "encrypted"
 
 
-@pytest.mark.skipif(shutil.which("npm") is None, reason="npm이 없다")
+@pytest.mark.skipif(shutil.which("npm") is None, reason="npm is not installed")
 def test_fix_recovers_an_empty_environment(tmp_path):
     home = tmp_path / "빈환경"
     home.mkdir()
@@ -134,7 +134,7 @@ def test_fix_recovers_an_empty_environment(tmp_path):
     data = json.loads(fixed.stdout)
     assert "kordoc" in data["fixed"] and data["kordoc"]["ok"] and data["rhwp"]["ok"]
     assert str(home) in data["kordoc"]["path"]
-    # 이미 PATH의 rhwp가 맞는 판이면 내려받지 않는다. PATH를 비워 다운로드 경로도 본다.
+    # If the rhwp on PATH is already the right version nothing is downloaded. PATH is emptied to check the download path too.
     env_no_rhwp = {**env, "PATH": ":".join(p for p in os.environ["PATH"].split(":") if not os.path.exists(os.path.join(p, "rhwp")))}
     fixed = real("doctor", "--fix", env=env_no_rhwp, timeout=300)
     assert fixed.returncode == 0, fixed.stderr

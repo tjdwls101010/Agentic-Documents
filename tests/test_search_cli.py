@@ -1,4 +1,4 @@
-"""search·text의 계약을 실제 진입점으로 본다. 쌍둥이 없는 트리에서도 같은 계약이어야 한다(D7)."""
+"""The search and text contracts, through the real entry point. The contract must hold in trees without twins too (D7)."""
 import hashlib
 import json
 import os
@@ -45,10 +45,10 @@ def by_name(result):
     return {os.path.basename(f["path"]): f for doc in result["results"] for f in doc["files"]}
 
 
-LONG = "x" * 60  # no_text 문턱(50자)을 넘기는 채움
+LONG = "x" * 60  # filler past the no_text threshold (50 characters)
 
 
-# ---------- 쌍둥이 없는 트리 ----------
+# ---------- trees without twins ----------
 def test_single_hwp_argument(cli, tmp_path):
     path = hwp(tmp_path / "문서.hwp", "담합 제재 " + LONG)
     result = cli("search", "담합", path)
@@ -83,7 +83,7 @@ def test_zero_hits_is_success(cli, tmp_path):
     assert result.json["results"] == [] and result.json["summary"]["documents_hit"] == 0
 
 
-# ---------- 표기와 변형 ----------
+# ---------- exact matches and variants ----------
 def test_exact_and_variants_are_separated(cli, tmp_path):
     hwpx(tmp_path / "표기.hwpx", "주민등록번호 처리제한 " + LONG)
     hwpx(tmp_path / "변형.hwpx", "주민 등록번호 처리제한 " + LONG)
@@ -135,10 +135,10 @@ def test_and_requires_every_word_in_the_same_file(cli, tmp_path):
     hwpx(tmp_path / "하나.hwpx", "과징금 처분 " + LONG)
     data = cli("search", "과징금", tmp_path, "--and", "담합").json
     assert [os.path.basename(doc["files"][0]["path"]) for doc in data["results"]] == ["둘다.hwpx"]
-    assert data["results"][0]["files"][0]["exact"] == 1  # 주 질의만 센다
+    assert data["results"][0]["files"][0]["exact"] == 1  # only the main query counts
 
 
-# ---------- 파일 이름 ----------
+# ---------- file names ----------
 def test_filename_match_with_no_body_hit(cli, tmp_path):
     hwpx(tmp_path / "담합 제재 자료.hwpx", "본문에는 없음 " + LONG)
     data = cli("search", "담합제재", tmp_path).json
@@ -160,7 +160,7 @@ def test_body_hit_ranks_before_filename_only(cli, tmp_path):
     assert [os.path.basename(d["document"]) for d in data["results"]] == ["z", "a 담합"]
 
 
-# ---------- 묶음 ----------
+# ---------- groups ----------
 def test_twins_are_each_searched_and_grouped_for_display(cli, tmp_path):
     hwpx(tmp_path / "보도.hwpx", "남운수 상병 " + LONG)
     pdf(tmp_path / "보도.pdf", "Namwoonsu sergeant first class " + LONG)
@@ -170,7 +170,7 @@ def test_twins_are_each_searched_and_grouped_for_display(cli, tmp_path):
     doc = data["results"][0]
     assert sorted(os.path.basename(f["path"]) for f in doc["files"]) == ["보도.hwp", "보도.hwpx"]
     assert [os.path.basename(p) for p in doc["other_files"]] == ["보도.pdf"]
-    # 다른 내용이면 다른 쪽이 걸린다.
+    # With different contents, different files match.
     other = cli("search", "sergeant", tmp_path).json["results"][0]
     assert [os.path.basename(f["path"]) for f in other["files"]] == ["보도.pdf"]
     assert sorted(os.path.basename(p) for p in other["other_files"]) == ["보도.hwp", "보도.hwpx"]
@@ -189,7 +189,7 @@ def test_different_folders_are_not_grouped(cli, tmp_path):
     assert cli("search", "찾는말", tmp_path).json["summary"]["documents_hit"] == 2
 
 
-# ---------- 형식별 위치 ----------
+# ---------- location by format ----------
 def test_pdf_pages_are_physical(cli, tmp_path):
     pdf(tmp_path / "a.pdf", "first page text " + LONG, None, "needle in third " + LONG)
     data = cli("search", "needle", tmp_path).json
@@ -199,7 +199,7 @@ def test_pdf_pages_are_physical(cli, tmp_path):
 
 
 def test_pdf_query_crosses_typeset_lines(cli, tmp_path):
-    # 한 쪽 안의 조판 줄바꿈은 공백 묶음으로 넘는다. 합성 PDF는 Td로 줄을 나눈다.
+    # A typeset line break within one page is crossed by a run of spaces. The synthetic PDF splits lines with Td.
     path = tmp_path / "줄.pdf"
     stream = b"BT /F1 12 Tf 50 700 Td (alpha) Tj 0 -20 Td (omega) Tj ET " + b"BT /F1 12 Tf 50 600 Td (" + LONG.encode() + b") Tj ET"
     b.write_pdf_stream(path, stream)
@@ -278,7 +278,7 @@ def test_other_rhwp_version_is_not_used(cli, tmp_path, fake_rhwp):
     assert cli("search", "담합", tmp_path, path_prefix=fake_rhwp, env=env).json["results"][0]["files"][0]["pages"] is None
 
 
-# ---------- 내용 판별과 범위 보고 ----------
+# ---------- content detection and coverage ----------
 def test_extension_mismatch_and_truncated_names(cli, tmp_path):
     hwp(tmp_path / "속은.hwpx", "찾는말 " + LONG)
     hwpx(tmp_path / "속은2.hwp", "찾는말 " + LONG)
@@ -312,7 +312,7 @@ def test_coverage_reports_every_kind(cli, tmp_path):
     assert coverage["image_only_pages"]["files"] == 1 and coverage["image_only_pages"]["pages"] == 1
     assert coverage["image_only_pages"]["items"][0]["pages"] == [2]
     assert coverage["embedded_images"] == {"files": 1, "images": 2}
-    assert coverage["not_read"] == {"zip": 1, "jpg": 1, "(없음)": 1}
+    assert coverage["not_read"] == {"zip": 1, "jpg": 1, "(none)": 1}
 
 
 def test_coverage_only_is_ndjson_without_cap(cli, tmp_path):
@@ -327,14 +327,14 @@ def test_coverage_only_is_ndjson_without_cap(cli, tmp_path):
     assert all("results" not in line for line in lines)
 
 
-# ---------- 경로 ----------
+# ---------- paths ----------
 def test_nfd_path_and_glob(cli, tmp_path):
     folder = unicodedata.normalize("NFD", "공정위")
     hwpx(tmp_path / folder / "보도.hwpx", "찾는말 " + LONG)
     hwpx(tmp_path / "다른" / "보도.hwpx", "찾는말 " + LONG)
     data = cli("search", "찾는말", tmp_path, "--glob", "공정위/*").json
     assert data["summary"]["files_scanned"] == 1
-    # 출력 경로는 디스크 그대로라 그대로 열 수 있다.
+    # Output paths are as on disk, so they open as they are.
     assert os.path.exists(data["results"][0]["files"][0]["path"])
 
 
@@ -379,7 +379,7 @@ def test_source_tree_is_untouched_and_nothing_is_left_behind(cli, tmp_path):
     assert tree_state(work) == before
 
 
-# ---------- 이어 받기 ----------
+# ---------- continuing ----------
 def test_limit_offset_cover_all_results_once(cli, tmp_path):
     for number in range(7):
         hwpx(tmp_path / f"문서{number}.hwpx", "찾는말 " * (number + 1) + LONG)
@@ -390,7 +390,7 @@ def test_limit_offset_cover_all_results_once(cli, tmp_path):
         seen += [os.path.basename(doc["document"]) for doc in data["results"]]
         assert data["summary"]["returned"] == len(data["results"])
         offset = data["summary"]["next_offset"]
-    assert seen == [f"문서{n}" for n in range(6, -1, -1)]  # exact 내림차순
+    assert seen == [f"문서{n}" for n in range(6, -1, -1)]  # exact, descending
 
 
 def test_output_is_cut_by_size_with_next_offset(cli, tmp_path):
@@ -413,7 +413,7 @@ def test_single_result_larger_than_the_cap_still_progresses(cli, tmp_path):
     assert data["summary"]["next_offset"] is None or data["summary"]["next_offset"] >= 1
 
 
-# ---------- 종료 코드와 도움말 ----------
+# ---------- exit codes and help ----------
 def test_exit_codes_for_bad_arguments(cli, tmp_path):
     hwpx(tmp_path / "a.hwpx", "글 " + LONG)
     assert cli("search", "말", tmp_path / "없는경로").code == 2
@@ -435,24 +435,24 @@ def test_broken_file_is_exit_zero(cli, tmp_path):
 def test_help_states_arguments_output_and_failures(cli, command):
     result = cli(command, "--help")
     assert result.code == 0
-    assert "종료 코드" in result.out and "출력" in result.out
-    assert "옵션" in result.out
+    assert "Exit codes" in result.out and "Output" in result.out
+    assert "options" in result.out
 
 
 def test_search_help_explains_what_the_output_means(cli):
     text = cli("search", "--help").out
-    for word in ["exact", "spacing_variants", "physical", "estimated", "slide", "sheet", "coverage", "next_offset", "대소문자"]:
+    for word in ["exact", "spacing_variants", "physical", "estimated", "slide", "sheet", "coverage", "next_offset", "case-sensitive"]:
         assert word in text, word
 
 
 def test_help_is_not_rewrapped(cli):
-    # 줄 단위로 읽으므로 설명이 폭에 맞춰 잘리면 안 된다.
+    # Help is read line by line, so descriptions must not be cut to the width.
     wide = cli("search", "--help", env={"COLUMNS": "40"}).out
     assert any(len(line) > 60 for line in wide.splitlines())
 
 
 def test_text_help_warns_that_pipes_need_permission(cli):
-    assert "권한" in cli("text", "--help").out
+    assert "permission" in cli("text", "--help").out
 
 
 def test_top_level_help_lists_commands(cli):
@@ -521,7 +521,7 @@ def test_text_into_a_closed_pipe_ends_quietly(tmp_path, home):
     assert process.returncode in (0, 141)
 
 
-# ---------- 중단 ----------
+# ---------- interruption ----------
 def test_interrupt_ends_with_130(tmp_path, home):
     for number in range(400):
         pdf(tmp_path / f"{number}.pdf", "text " + LONG)
@@ -534,7 +534,7 @@ def test_interrupt_ends_with_130(tmp_path, home):
     assert b"Traceback" not in err
 
 
-# ---------- 실제 환경 ----------
+# ---------- the real environment ----------
 def test_pep723_environment_runs_the_real_entry_point(tmp_path):
     hwpx(tmp_path / "a.hwpx", "찾는말 " + LONG)
     completed = subprocess.run(["uv", "run", str(CLI), "search", "찾는말", str(tmp_path)], capture_output=True, text=True, cwd=tmp_path, timeout=300)
@@ -542,7 +542,7 @@ def test_pep723_environment_runs_the_real_entry_point(tmp_path):
     assert json.loads(completed.stdout)["summary"]["documents_hit"] == 1
 
 
-# ---------- 독립 검토에서 재현한 사례 ----------
+# ---------- cases reproduced in independent review ----------
 def test_and_regex_matching_only_empty_is_not_met(cli, tmp_path):
     docx(tmp_path / "a.docx", "hello " + LONG)
     assert cli("search", "hello", tmp_path, "--regex", "--and", "q*").json["results"] == []
@@ -557,10 +557,10 @@ def test_page_marking_ignores_empty_regex_matches(cli, tmp_path, fake_rhwp):
 @pytest.mark.parametrize(
     "body, query, expected",
     [
-        ("담합 담 합 담합", "담합", (2, 1)),  # 표기 둘, 변형 하나
-        ("a aa", "aa", (1, 0)),  # 앞의 `a a`가 뒤의 표기 일치를 삼키면 안 된다
+        ("담합 담 합 담합", "담합", (2, 1)),  # two exact, one variant
+        ("a aa", "aa", (1, 0)),  # the leading `a a` must not swallow the exact match after it
         ("aa aa", "aa", (2, 0)),
-        ("a aa a", "aa", (1, 0)),  # 변형을 따로 세면 표기 일치 하나가 변형 하나로도 세진다
+        ("a aa a", "aa", (1, 0)),  # counted separately, one exact match would also count as a variant
         ("a a", "aa", (0, 1)),
         ("aa a a aa", "aa", (2, 1)),
     ],
@@ -571,7 +571,7 @@ def test_exact_is_found_first_and_variants_are_counted_outside_it(cli, tmp_path,
     assert (file["exact"], file["spacing_variants"]) == expected
 
 
-# ---------- 출력 크기: 스킬의 비용 대부분은 문맥에 쌓인 출력이다 ----------
+# ---------- output size: most of the skill's cost is output piling up in context ----------
 def test_long_paths_are_not_repeated_in_a_result(cli, tmp_path):
     folder = tmp_path / ("긴폴더이름" * 8)
     hwpx(folder / "보도.hwpx", "찾는말 " + LONG)
@@ -581,11 +581,11 @@ def test_long_paths_are_not_repeated_in_a_result(cli, tmp_path):
     assert doc["document"] == "보도"
     assert all("path" not in snippet for snippet in doc["snippets"])
     assert doc["files"][doc["snippets"][0]["file"]]["kind"] in ("hwp", "hwpx")
-    assert sum(json.dumps(doc, ensure_ascii=False).count("긴폴더이름" * 8) for _ in [0]) == 3  # 파일 셋의 경로에만
+    assert sum(json.dumps(doc, ensure_ascii=False).count("긴폴더이름" * 8) for _ in [0]) == 3  # only in the three files' paths
 
 
 def test_snippet_points_to_its_file_even_with_two_of_the_same_kind(cli, tmp_path):
-    # 이름이 공백만 달라 한 묶음이 된 같은 형식 둘(독립 검토 재현).
+    # Two files of the same format grouped because their names differ only in spaces (reproduced in independent review).
     docx(tmp_path / "same.docx", "needle alpha " + LONG)
     docx(tmp_path / "same .docx", "needle beta " + LONG)
     doc = cli("search", "needle", tmp_path).json["results"][0]
@@ -615,6 +615,8 @@ def test_max_chars_lets_one_call_return_everything(cli, tmp_path):
     assert everything["summary"]["returned"] == 30 and everything["summary"]["next_offset"] is None
 
 
-def test_argument_errors_are_in_korean(cli, tmp_path):
-    result = cli("search", "말", tmp_path, "--limit", "0")
-    assert result.code == 2 and "argument" not in result.err
+def test_argument_errors_name_the_expected_value(cli, tmp_path):
+    zero = cli("search", "말", tmp_path, "--limit", "0")
+    assert zero.code == 2 and "must be 1 or more" in zero.err
+    word = cli("search", "말", tmp_path, "--limit", "x")
+    assert word.code == 2 and "invalid positive integer value" in word.err and "_positive" not in word.err
