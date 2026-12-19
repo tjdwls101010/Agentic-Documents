@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 
-__all__ = ["AUTOMATIC_SECONDS", "FIX_SECONDS", "LASTS", "InstallBusy", "announce", "data_dir", "fix_command", "install_lock"]
+__all__ = ["AUTOMATIC_SECONDS", "FIX_SECONDS", "LASTS", "InstallBusy", "announce", "data_dir", "install_lock", "way_out"]
 
 # The Bash tool ends a call after 120 seconds by default and then nothing explains the failure, so an install a read starts gives up before that.
 AUTOMATIC_SECONDS = 90
@@ -17,6 +17,9 @@ LASTS = "Until that is fixed this fails in every session, and the user cannot se
 
 class InstallBusy(Exception):
     """Another install held the lock until the deadline."""
+
+    def __init__(self):
+        super().__init__("another install was still running at the time limit")
 
 
 def data_dir() -> Path:
@@ -45,9 +48,12 @@ def install_lock(deadline: float):
         yield handle.fileno()
 
 
-def fix_command() -> str:
-    """The repair command under the path this call was made by: the skill's pre-approval matches the command's text, which a resolved symlink would change."""
-    return f'`uv run "{os.path.abspath(sys.argv[0])}" doctor --fix`'
+def way_out(*, busy: bool) -> str:
+    """What to do about a tool that could not be installed. busy: only because another install was still running."""
+    if busy:
+        return "Run this again in a minute."
+    # The path this call was made by: the skill's pre-approval matches the command's text, which a resolved symlink would change.
+    return f'{LASTS} To fix it: `uv run "{os.path.abspath(sys.argv[0])}" doctor --fix`.'
 
 
 def announce(tool: str, megabytes: int) -> None:

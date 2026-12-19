@@ -103,6 +103,83 @@ def test_an_interrupted_swap_is_undone_without_the_network(cli, data, tmp_path, 
     assert leftovers(data) == []
 
 
+def test_a_backup_is_kept_until_a_new_install_works(isolated, data, monkeypatch, tools, env, fake_kordoc):
+    # The backup could not be checked in time and npm then failed: the only working install must still be there.
+    from ultra_read import kordoc
+
+    backup = data / ".old-kordoc-ab12cd34"
+    (data / "kordoc").rename(backup)
+    for key, value in {**isolated, **env, "PATH": f"{tools}:/usr/bin:/bin", "FAKE_KORDOC_MODE": "slow_check", "FAKE_NPM_ERROR": "npm error"}.items():
+        monkeypatch.setenv(key, value)
+    with pytest.raises(kordoc.ToolError):
+        kordoc.ensure(time.monotonic() + 2)
+    assert (backup / "node_modules/kordoc/dist/cli.js").exists()
+
+
+def test_a_missing_part_is_retried_once_after_the_check(cli, tmp_path, tools, env, npm_runs, fake_kordoc):
+    result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), path_prefix=tools, env={**env, "FAKE_KORDOC_MISSING_ONCE": str(tmp_path / "once")})
+    assert result.code == 0 and "읽은 글" in result.out and npm_runs() == 0, result.err
+
+
+def test_ctrl_c_stops_npm_too(isolated, data, tmp_path, tools, env, npm_runs):
+    path = pdf(tmp_path / "a.pdf", "a " + LONG)
+    started = subprocess.Popen([sys.executable, str(CLI), "read", str(path)], env={**isolated, **env, "PATH": f"{tools}:/usr/bin:/bin", "FAKE_NPM_SECONDS": "2"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + 30
+    while npm_runs() == 0 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    started.send_signal(signal.SIGINT)
+    assert started.wait(timeout=10) == 130
+    time.sleep(2.5)  # past the moment npm would have written into the folder its caller removed
+    assert leftovers(data) == []
+
+
+def test_nothing_starts_once_the_time_is_up(isolated, data, monkeypatch, capfd, tools, env, npm_runs):
+    from ultra_read import kordoc, rhwp
+
+    for key, value in {**isolated, **env, "PATH": f"{tools.rsplit(':', 1)[0]}:/usr/bin:/bin"}.items():
+        monkeypatch.setenv(key, value)
+    for tool in (kordoc, rhwp):
+        with pytest.raises(tool.ToolError):
+            tool.ensure(time.monotonic() - 1)
+    assert npm_runs() == 0 and "installing" not in capfd.readouterr().err
+
+
+def test_a_trickling_download_is_cut_at_the_deadline(isolated, data, tmp_path, monkeypatch):
+    # A server that keeps sending a little never trips the socket timeout.
+    import http.server
+    import threading
+
+    from ultra_read import rhwp
+
+    class Trickle(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100000")
+            self.end_headers()
+            try:
+                for _ in range(200):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Trickle)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for key, value in {**isolated, "PATH": "/usr/bin:/bin", "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(rhwp, "_RELEASE", f"http://127.0.0.1:{server.server_port}/{{version}}/{{name}}")
+    began = time.monotonic()
+    with pytest.raises(rhwp.InstallError) as caught:
+        rhwp.ensure(time.monotonic() + 1.5)
+    server.shutdown()
+    assert time.monotonic() - began < 5 and "time limit" in str(caught.value)
+
+
 def test_doctor_fix_replaces_a_half_broken_install(cli, data, tools, env, fake_kordoc):
     (fake_kordoc / "dist/cli.js").write_text("")
     result = cli("doctor", "--fix", path_prefix=tools, env=env)
@@ -188,6 +265,30 @@ def test_what_works_without_kordoc_depends_on_the_format(cli, tmp_path, tools, e
     assert all(way in result.err for way in ways) and not any(way in result.err for way in absent), result.err
 
 
+def test_without_npm_the_message_names_npm(cli, tmp_path, env, node_path):
+    only_node = tmp_path / "node만"
+    only_node.mkdir()
+    (only_node / "node").symlink_to(os.path.join(node_path, "node"))
+    result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), path_prefix=only_node, env=env)
+    assert result.code == 4 and "npm" in result.err and "doctor --fix" not in result.err
+
+
+def test_waiting_out_another_install_is_not_a_lasting_fault(isolated, data, monkeypatch, tmp_path, tools, env):
+    import fcntl
+
+    from ultra_read import reading, toolbox
+
+    for key, value in {**isolated, **env, "PATH": f"{tools}:/usr/bin:/bin"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(toolbox, "AUTOMATIC_SECONDS", 2)
+    data.mkdir()
+    with open(data / ".lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(reading.ToolUnavailable) as caught:
+            reading.read(str(pdf(tmp_path / "a.pdf", "a " + LONG)))
+    assert "again" in str(caught.value) and LASTING not in str(caught.value)
+
+
 def test_without_node_the_fix_is_node_not_doctor(cli, tmp_path, fake_npm, env):
     result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), path_prefix=fake_npm, env=env)
     assert result.code == 4 and "Node.js" in result.err and "doctor --fix" not in result.err and LASTING in result.err
@@ -214,6 +315,7 @@ def test_the_fix_command_keeps_the_path_it_was_called_by(isolated, tmp_path, too
 @pytest.mark.parametrize("command", ["read", "image"])
 def test_without_rhwp_the_text_is_still_pointed_to(cli, tmp_path, command):
     result = cli(command, hwpx(tmp_path / "a.hwpx", "본문 " + LONG), "--pages", "1")
+    assert "uses kordoc" in result.err  # that way out needs a tool of its own
     assert result.code == 4 and LASTING in result.err and "`text" in result.err and "without --pages" in result.err
 
 

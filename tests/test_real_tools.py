@@ -137,6 +137,7 @@ def test_fix_recovers_an_empty_environment(tmp_path):
     assert "kordoc" in data["fixed"] and data["kordoc"]["ok"] and data["rhwp"]["ok"]
     assert str(data_dir) in data["kordoc"]["path"]
     # If the rhwp on PATH is already the right version nothing is downloaded. PATH is emptied to check the download path too.
+    shutil.rmtree(data_dir / "bin", ignore_errors=True)
     env_no_rhwp = {**env, "PATH": ":".join(p for p in os.environ["PATH"].split(":") if not os.path.exists(os.path.join(p, "rhwp")))}
     fixed = real("doctor", "--fix", env=env_no_rhwp, timeout=300)
     assert fixed.returncode == 0, fixed.stderr

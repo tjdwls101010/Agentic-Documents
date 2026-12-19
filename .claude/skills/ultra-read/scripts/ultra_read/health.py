@@ -26,11 +26,9 @@ def run(*, fix: bool = False) -> dict:
             failures.append(str(error))
     if failures:
         raise FixFailed("; ".join(failures))
-    return {
-        "data_dir": str(toolbox.data_dir()),
-        "rhwp": rhwp.status(),
-        "node": kordoc.node_status(),
-        "kordoc": kordoc.status(),
-        "ocr_models": kordoc.ocr_status(),
-        "fixed": fixed,
-    }
+    tools = {"rhwp": rhwp.status(), "node": kordoc.node_status(), "kordoc": kordoc.status()}
+    if fix:
+        broken = [f"{name}: {state['problem']}" for name, state in tools.items() if not state["ok"]]
+        if broken:
+            raise FixFailed("; ".join(broken))
+    return {"data_dir": str(toolbox.data_dir()), **tools, "ocr_models": kordoc.ocr_status(), "fixed": fixed}

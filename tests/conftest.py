@@ -39,7 +39,7 @@ def data(tmp_path):
 
 
 # Nothing a fast test starts may download: npm and urllib both take these and fail at once.
-NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")} | {"npm_config_fetch_retries": "0"}
+NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")} | {"npm_config_fetch_retries": "0", "NO_PROXY": "", "no_proxy": ""}
 
 
 @pytest.fixture
@@ -160,10 +160,21 @@ if (mode === "hang") {
   // The install check hands over a small PDF of its own and looks for the words in it.
   const check = fs.existsSync(request.file) ? /\((.*)\) Tj/.exec(fs.readFileSync(request.file, "latin1")) : null;
   if (check && check[1].includes("install check")) {
+    if (process.env.FAKE_KORDOC_CHECKS_LEFT) {
+      const left = Number(fs.readFileSync(process.env.FAKE_KORDOC_CHECKS_LEFT, "utf8"));
+      fs.writeFileSync(process.env.FAKE_KORDOC_CHECKS_LEFT, String(left - 1));
+      if (left <= 0) process.exit(7);
+    }
+    if (mode === "slow_check") require("child_process").execSync("sleep 5");
     console.log(JSON.stringify({ id: request.id, result: { success: true, markdown: mode === "empty_check" ? "" : check[1], pages: [], warnings: [] } }));
     process.exit(0);
   }
   if (mode === "crash_on_documents") process.exit(7);
+  if (process.env.FAKE_KORDOC_MISSING_ONCE && !fs.existsSync(process.env.FAKE_KORDOC_MISSING_ONCE)) {
+    fs.writeFileSync(process.env.FAKE_KORDOC_MISSING_ONCE, "");
+    console.log(JSON.stringify({ id: request.id, result: { success: false, code: "MISSING_DEPENDENCY", error: "part-x" } }));
+    process.exit(0);
+  }
   if (process.env.FAKE_KORDOC_LOG) fs.writeFileSync(process.env.FAKE_KORDOC_LOG, JSON.stringify({ request, cwd: process.cwd() }));
   console.log(JSON.stringify({ id: request.id, result: JSON.parse(process.env.FAKE_KORDOC_RESULT) }));
 }

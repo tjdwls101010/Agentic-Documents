@@ -58,11 +58,11 @@ _WITHOUT_KORDOC = {
     "pdf": "Without it, `text FILE` gives the text and `image FILE --pages R` draws the pages.",
     "docx": "Without it, `text FILE` gives the text.",
     "pptx": "Without it, `text FILE` gives the text.",
-    "hwp": "Without it, `read FILE --pages all` and `text FILE` still work.",
-    "hwpx": "Without it, `read FILE --pages all` and `text FILE` still work.",
+    "hwp": "Without it, `text FILE` still works, and so does `read FILE --pages all`, which uses rhwp.",
+    "hwpx": "Without it, `text FILE` still works, and so does `read FILE --pages all`, which uses rhwp.",
 }
 _NOTHING_ELSE_READS_IT = "No other command here reads this format."
-_WITHOUT_RHWP = "Without it, `read FILE` without --pages and `text FILE` still work."
+_WITHOUT_RHWP = "Without it, `text FILE` still works, and so does `read FILE` without --pages, which uses kordoc."
 _REASON_TEXT = {
     "encrypted": "it is password-protected",
     "distribution": "it is a distribution document and its body is encrypted",
@@ -269,9 +269,9 @@ def _tool_unavailable(error: kordoc.ToolError, kind: str) -> ToolUnavailable:
     """Tell a tool that is missing for every session from a failure on this one file, where a repair would change nothing."""
     ways = _WITHOUT_KORDOC.get(kind, _NOTHING_ELSE_READS_IT)
     if error.reason == "no_node":
-        return ToolUnavailable(f"{error}, and kordoc, which reads this format, needs it. Install Node.js. {toolbox.LASTS} {ways}")
-    if error.reason in ("install_failed", "not_installed"):
-        return ToolUnavailable(f"{error}. {toolbox.LASTS} To fix it: {toolbox.fix_command()}. {ways}")
+        return ToolUnavailable(f"{error}, and kordoc, which reads this format, needs it. Install Node.js, which brings npm. {toolbox.LASTS} {ways}")
+    if error.reason in ("install_failed", "not_installed", "busy"):
+        return ToolUnavailable(f"{error}. {toolbox.way_out(busy=error.reason == 'busy')} {ways}")
     if error.reason == "missing_part":
         return ToolUnavailable(f"{error}. Its install passes a check on a small PDF; if this repeats, delete {kordoc.installed_root()} and the next read installs it again. {ways}")
     return ToolUnavailable(f"kordoc failed on this file: {error}. {ways}")
@@ -408,7 +408,7 @@ def _read_hancom(path: str, kind: str, pages, deadline: float) -> _Assembled:
                 _check_pages(pages, count)
                 found = rhwp.markdown_pages(path, binary, pages)
         except rhwp.InstallError as error:
-            raise ToolUnavailable(f"reading by page needs rhwp. {error}. {toolbox.LASTS} To fix it: {toolbox.fix_command()}. {_WITHOUT_RHWP}") from error
+            raise ToolUnavailable(f"reading by page needs rhwp. {error}. {toolbox.way_out(busy=error.busy)} {_WITHOUT_RHWP}") from error
         except rhwp.ToolError as error:
             raise ToolUnavailable(f"rhwp failed on this file: {error}. {_WITHOUT_RHWP}") from error
         raw = {page: found.pages[page] for page in pages if page in found.pages}
@@ -428,7 +428,7 @@ def _read_hancom(path: str, kind: str, pages, deadline: float) -> _Assembled:
     try:
         found = rhwp.markdown_pages(path, rhwp.ensure(deadline))
     except rhwp.ToolError as error:
-        fix = f". To fix it: {toolbox.fix_command()}" if isinstance(error, rhwp.InstallError) else ""
+        fix = f". {toolbox.way_out(busy=error.busy)}" if isinstance(error, rhwp.InstallError) else ""
         warnings.append(_warning("page_count_unavailable", [], f"the page count and pages with images are unknown: {error}{fix}"))
         return _Assembled(kind, None, "none", text, {}, None, warnings, {})
     warnings += _page_count_warning(path, found.page_count)

@@ -199,7 +199,7 @@ warnings: [{code, pages, message}]. They are heuristics; no warning does not mea
   pages_missing: pages asked for (all pages when --pages is absent; pdf, pptx, and hwp or hwpx with --pages) that the reader did not return, so their text is absent. A page returned with empty text is not listed, nor a pdf page with no text and no picture, nor (without --ocr) a pdf page that images_not_in_text or NEEDS_OCR already names. A pptx slide with no text is not listed either.
   Other kordoc codes (SKIPPED_IMAGE, NEEDS_OCR, OCR_LOW_CONF, etc.) are passed through as they are.
 
-Tools: every format but xlsx is read with kordoc (about 461MB), and hwp and hwpx also with rhwp (about 27MB). A missing or broken one is installed the first time it is needed, in up to 90 seconds; stderr says so.
+Tools: xlsx needs none. kordoc (about 461MB) reads the others, except that hwp and hwpx by page are read with rhwp (about 27MB), which also counts their pages. A missing or broken one is installed the first time it is needed, in up to 90 seconds; stderr says so.
 
 Reading on: if the document exceeds --max-chars, next_offset is given. Passing it to --offset with the same arguments continues, and the chunks joined equal the whole text. This holds even when one page exceeds the limit.
 
@@ -207,7 +207,7 @@ Exit codes:
 0: success.
 2: usage error (missing path, --pages out of range (the message gives the page count), --pages on a format without pages, a non-target file, --no-tables or --ocr outside pdf, --ocr without --pages).
 3: the target file cannot be read. stdout is {"error": {"code", "message"}} and code is one of encrypted, distribution, corrupt, not_a_document, unsupported, too_large, io.
-4: a tool this read needs is missing and could not be installed, or it failed on this file. The message says which, the repair command in the first case, and what still reads this format. With --ocr, also when OCR could not run on a page (stdout stays empty and the message gives kordoc's cause); a page OCR ran on and found empty is an OCR_FAILED warning instead.
+4: a tool this read needs is missing and could not be installed, or it failed on this file. The message says which, what to do about a missing one, and what still reads this format. With --ocr, also when OCR could not run on a page (stdout stays empty and the message gives kordoc's cause); a page OCR ran on and found empty is an OCR_FAILED warning instead.
 130: interrupted.
 """
 
@@ -230,14 +230,14 @@ Exit codes:
 0: success.
 2: usage error (missing path, no --pages for pdf, hwp or hwpx, --pages out of range (the message gives the page count), --pages on a format without pages, --crop on another format, a non-target file).
 3: the target file cannot be read or the destination cannot be written. stdout is {"error": {"code", "message"}}. If the working folder cannot be written, the message points to --out-dir.
-4: rhwp is missing and could not be installed, or it failed on this file. The message says which, and the repair command in the first case.
+4: rhwp is missing and could not be installed, or it failed on this file. The message says which, and what to do about a missing one.
 130: interrupted.
 """
 
 _DOCTOR_HELP = """Report the state of rhwp, Node, kordoc and the OCR models. read and image install what they need themselves, the first time they need it, so this is for checking, for installing ahead, and for an install that did not finish within their 90 seconds (--fix allows 900).
 
 Where they are needed: rhwp 0.8.7 for hwp and hwpx pages, page reads and page images. Node and kordoc 4.24.43 for reading pdf, docx and pptx and for whole-file hwp and hwpx reads. search, text and xlsx reads work without them (only hwp and hwpx pages are empty, and notes says so).
-Install locations, all under data_dir (data/ in the skill's folder): rhwp at bin/rhwp (hash-checked, about 27MB), kordoc at kordoc/ (npm, about 461MB). Anything there is safe to delete; the next read that needs it downloads it again. rhwp is looked for at its install location, then on PATH; kordoc only at its install location. Other versions are not used, and a kordoc that fails its check is replaced.
+Install locations, all under data_dir (data/ in the skill's folder): rhwp at bin/rhwp (hash-checked, about 27MB), kordoc at kordoc/ (npm, about 461MB). Anything there is safe to delete while nothing is being installed; the next read that needs it downloads it again. rhwp is looked for at its install location, then on PATH; kordoc only at its install location. Other versions are not used, and a kordoc that fails its check is replaced.
 OCR models are not installed here. kordoc downloads them to ocr-models/ the first time `read --ocr` is used.
 
 Output (one JSON document): {"data_dir", "rhwp": {"path", "version", "ok", "problem"}, "node": {...}, "kordoc": {...}, "ocr_models": {"ready"}, "fixed": [what this run installed]}
@@ -245,7 +245,7 @@ ok for kordoc means it has just read a small PDF, not only that its files are th
 
 Exit codes:
 0: success (also 0 when tools are missing, unless --fix; ok reports it).
-4: an install by --fix failed, including when data_dir cannot be written (the message names the path).
+4: an install by --fix failed or a tool still does not work after it, including when data_dir cannot be written (the message names the path).
 """
 
 

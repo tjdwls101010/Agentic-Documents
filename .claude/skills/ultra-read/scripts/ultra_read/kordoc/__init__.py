@@ -27,7 +27,7 @@ _REPLACED = ".old-kordoc-"
 class ToolError(Exception):
     """kordoc could not do its work for a reason that is not the document's.
 
-    reason is one of no_node, not_installed, bad_answer (it died or speaks another protocol), missing_part (it says a package it needs is absent), timeout, install_failed.
+    reason is one of no_node, not_installed, bad_answer (it died or speaks another protocol), missing_part (it says a package it needs is absent), timeout, install_failed, busy (another install was still running).
     """
 
     def __init__(self, message: str, reason: str):
@@ -105,6 +105,10 @@ def _communicate(arguments, *, input_text: str | None, timeout: float, cwd: str 
         os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
         raise ToolError(f"kordoc did not finish within {timeout:g} seconds", "timeout") from error
+    except BaseException:  # Ctrl-C: the child has a session of its own, so it would go on writing into a folder this process is about to remove
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise
     return subprocess.CompletedProcess(arguments, process.returncode, stdout, stderr)
 
 
@@ -138,10 +142,16 @@ def _parse_with(root: Path, path, options: dict, timeout: float) -> Parsed:
             if result.get("code") == "MISSING_DEPENDENCY":
                 raise ToolError(f"kordoc is missing a part it needs: {message}", "missing_part")
             raise ParseFailure(result.get("code"), message)
-        pages = [(page["pageNumber"], page.get("markdown", "")) for page in result.get("pages") or []]
-        return Parsed(result.get("markdown") or "", pages, result.get("pageCount"), result.get("warnings") or [])
-    except (AttributeError, KeyError, TypeError) as error:
+        pages = [(int(page["pageNumber"]), _text(page.get("markdown"))) for page in result.get("pages") or []]
+        return Parsed(_text(result.get("markdown")), pages, result.get("pageCount"), list(result.get("warnings") or []))
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ToolError(f"kordoc's answer has another shape: {error!r}", "bad_answer") from error
+
+
+def _text(value) -> str:
+    if value is not None and not isinstance(value, str):
+        raise TypeError(f"text expected, not {type(value).__name__}")
+    return value or ""
 
 
 def node_status() -> dict:
@@ -219,12 +229,12 @@ def ensure(deadline: float) -> bool:
                 return False
             if not root.exists() and _take_back(root, deadline):
                 return False
-            for name in (*root.parent.glob(f"{_STAGING}*"), *root.parent.glob(f"{_REPLACED}*")):
-                shutil.rmtree(name, ignore_errors=True)
+            _clear(root.parent, _STAGING)
             _install(root, lock, deadline)
+            _clear(root.parent, _REPLACED)  # only now: until a new install works, a replaced one may be the only one that does
             return True
     except toolbox.InstallBusy as error:
-        raise ToolError("cannot install kordoc: another install was still running at the time limit", "install_failed") from error
+        raise ToolError(f"cannot install kordoc: {error}", "busy") from error
     except OSError as error:
         raise ToolError(f"cannot install kordoc: cannot write to {toolbox.data_dir()}: {error}", "install_failed") from error
 
@@ -236,6 +246,11 @@ def _seconds_left(deadline: float) -> float:
 def _check_seconds(deadline: float) -> float:
     """A worker that hangs on the check must not use up the time meant for replacing it."""
     return min(_STATUS_TIMEOUT, _seconds_left(deadline))
+
+
+def _clear(folder: Path, prefix: str) -> None:
+    for name in folder.glob(f"{prefix}*"):
+        shutil.rmtree(name, ignore_errors=True)
 
 
 def _take_back(root: Path, deadline: float) -> bool:
@@ -251,6 +266,8 @@ def _install(root: Path, lock: int, deadline: float) -> None:
     npm = shutil.which("npm")
     if npm is None:
         raise ToolError("npm is not installed", "no_node")
+    if time.monotonic() >= deadline:
+        raise ToolError("cannot install kordoc: the time limit was reached before it could start", "install_failed")
     toolbox.announce(f"kordoc {VERSION}", 461)
     with tempfile.TemporaryDirectory(prefix=_STAGING, dir=root.parent, ignore_cleanup_errors=True) as folder:
         staged = Path(folder) / "kordoc"
@@ -283,7 +300,6 @@ def _swap(staged: Path, root: Path) -> None:
         if had_one:
             os.rename(replaced, root)
         raise
-    shutil.rmtree(replaced, ignore_errors=True)
 
 
 def _shorten(text: str, limit: int = 300) -> str:

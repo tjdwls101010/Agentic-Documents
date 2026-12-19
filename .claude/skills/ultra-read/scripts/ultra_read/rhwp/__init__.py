@@ -38,7 +38,11 @@ class ToolError(Exception):
 
 
 class InstallError(ToolError):
-    """rhwp is missing and could not be installed, whatever the file."""
+    """rhwp is missing and could not be installed, whatever the file. busy: only because another install was still running."""
+
+    def __init__(self, message: str, *, busy: bool = False):
+        super().__init__(message)
+        self.busy = busy
 
 
 def installed_path() -> Path:
@@ -186,7 +190,7 @@ def ensure(deadline: float) -> str:
                 _install(deadline)
                 found = find()
     except toolbox.InstallBusy as error:
-        raise InstallError("cannot install rhwp: another install was still running at the time limit") from error
+        raise InstallError(f"cannot install rhwp: {error}", busy=True) from error
     except OSError as error:
         raise InstallError(f"cannot install rhwp: cannot write to {toolbox.data_dir()}: {error}") from error
     if found is None:
@@ -201,6 +205,8 @@ def _install(deadline: float) -> None:
         raise InstallError(f"no rhwp release for this platform: {platform.system()} {platform.machine()}")
     name, expected = archive
     target = installed_path()
+    if time.monotonic() >= deadline:
+        raise InstallError("cannot install rhwp: the time limit was reached before it could start")
     toolbox.announce(f"rhwp {VERSION}", 27)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -227,7 +233,7 @@ def _download(url: str, destination: str, deadline: float) -> None:
     try:
         # The socket timeout only bounds one silence, so the whole download is held to the deadline chunk by chunk.
         with urllib.request.urlopen(request, timeout=max(0.1, min(_DOWNLOAD_STALL, deadline - time.monotonic()))) as response, open(destination, "wb") as stream:
-            while chunk := response.read(256 * 1024):
+            while chunk := response.read1(256 * 1024):  # read() would wait for the full size however slowly it trickles in
                 if time.monotonic() >= deadline:
                     raise InstallError("cannot install rhwp: the download did not finish within the time limit")
                 stream.write(chunk)

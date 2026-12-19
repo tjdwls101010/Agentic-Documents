@@ -77,9 +77,26 @@ def test_doctor_reports_the_data_dir(cli, data):
     assert cli("doctor").json["data_dir"] == str(data)
 
 
-def test_the_data_dir_is_the_skill_folder_s_own(cli):
-    # Without the tests' override the tools live beside scripts/, whatever HOME is.
-    assert cli("doctor", env={"ULTRA_READ_DATA_DIR": ""}).json["data_dir"] == str(CLI.parent.parent / "data")
+def test_the_data_dir_is_the_skill_folder_s_own(monkeypatch):
+    # Asked of the unit, not of a running doctor: no test process may work on the real folder.
+    from ultra_read import toolbox
+
+    monkeypatch.delenv("ULTRA_READ_DATA_DIR", raising=False)
+    assert toolbox.data_dir() == CLI.parent.parent / "data"
+
+
+def test_fix_that_ends_with_a_tool_that_does_not_work_is_exit_4(cli, tmp_path, fake_rhwp, node_path, fake_kordoc):
+    # The check passes once, when --fix decides there is nothing to do, and fails in the final report.
+    left = tmp_path / "checks"
+    left.write_text("1")
+    result = cli("doctor", "--fix", path_prefix=f"{node_path}:{fake_rhwp}", env={"FAKE_KORDOC_CHECKS_LEFT": str(left)})
+    assert result.code == 4 and "kordoc" in result.err
+
+
+def test_an_answer_of_another_shape_is_a_problem_not_a_traceback(cli, node_path, fake_kordoc):
+    (fake_kordoc / "dist/cli.js").write_text('console.log(JSON.stringify({ready: true, protocol: 2})); console.log(JSON.stringify({id: 1, result: {success: true, markdown: 42}}))')
+    result = cli("doctor", path_prefix=node_path)
+    assert result.code == 0 and result.json["kordoc"]["ok"] is False and "Traceback" not in result.err
 
 
 def test_fix_installs_into_the_data_dir_and_leaves_no_npm_cache(cli, home, data, tmp_path, fake_rhwp, fake_npm, node_path):

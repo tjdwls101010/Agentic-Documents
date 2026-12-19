@@ -183,7 +183,7 @@ def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) ->
             width, height = _size_of(target)
             images.append({"page": page, "path": str(target.resolve()), "width": width, "height": height, "source_name": None})
     except rhwp.InstallError as error:
-        raise ToolUnavailable(f"page images need rhwp. {error}. {toolbox.LASTS} To fix it: {toolbox.fix_command()}. Without it, `read FILE` without --pages and `text FILE` still give the text.") from error
+        raise ToolUnavailable(f"page images need rhwp. {error}. {toolbox.way_out(busy=error.busy)} Without it, `text FILE` still gives the text, and so does `read FILE` without --pages, which uses kordoc.") from error
     except rhwp.ToolError as error:
         raise ToolUnavailable(f"rhwp failed on this file: {error}. `text FILE` still gives the text") from error
     except OSError as error:
