@@ -8,6 +8,7 @@ import signal
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -19,7 +20,7 @@ VERSION = "0.8.7"
 PAGE_TEXT_TIMEOUT = 30.0
 _MARKDOWN_TIMEOUT = 60.0
 _PNG_TIMEOUT = 60.0
-_DOWNLOAD_TIMEOUT = 300
+_DOWNLOAD_STALL = 30.0
 _VERSION_TIMEOUT = 10.0
 
 _RELEASE = "https://github.com/edwardkim/rhwp/releases/download/v{version}/{name}"
@@ -169,18 +170,39 @@ def status() -> dict:
     return seen or {"path": None, "version": None, "ok": False, "problem": f"rhwp {VERSION} is not installed"}
 
 
-def install() -> None:
+def ensure(deadline: float) -> str:
+    """Give the pinned version's executable, downloading it when there is none. Raises ToolError when it cannot; nothing runs past the deadline (time.monotonic)."""
+    found = find()
+    if found is not None:
+        return found
+    try:
+        with toolbox.install_lock(deadline):
+            found = find()  # another process may have installed it while this one waited
+            if found is None:
+                _install(deadline)
+                found = find()
+    except toolbox.InstallBusy as error:
+        raise ToolError("another install was still running at the time limit") from error
+    except OSError as error:
+        raise ToolError(f"cannot write to {toolbox.data_dir()}: {error}") from error
+    if found is None:
+        raise ToolError("rhwp was installed but does not run")
+    return found
+
+
+def _install(deadline: float) -> None:
     """Download the pinned version, check its hash and put it at installed_path()."""
     archive = _ARCHIVES.get((platform.system(), platform.machine()))
     if archive is None:
         raise ToolError(f"no rhwp release for this platform: {platform.system()} {platform.machine()}")
     name, expected = archive
     target = installed_path()
+    toolbox.announce(f"rhwp {VERSION}", 27)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="ultra-read-rhwp-") as folder:
             downloaded = os.path.join(folder, name)
-            _download(_RELEASE.format(version=VERSION, name=name), downloaded)
+            _download(_RELEASE.format(version=VERSION, name=name), downloaded, deadline)
             digest = hashlib.sha256()
             with open(downloaded, "rb") as stream:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -196,11 +218,15 @@ def install() -> None:
         raise ToolError(f"cannot install rhwp to {target}: {error}") from error
 
 
-def _download(url: str, destination: str) -> None:
+def _download(url: str, destination: str, deadline: float) -> None:
     request = urllib.request.Request(url, headers={"User-Agent": "ultra-read-skill"})
     try:
-        with urllib.request.urlopen(request, timeout=_DOWNLOAD_TIMEOUT) as response, open(destination, "wb") as stream:
-            shutil.copyfileobj(response, stream)
+        # The socket timeout only bounds one silence, so the whole download is held to the deadline chunk by chunk.
+        with urllib.request.urlopen(request, timeout=max(0.1, min(_DOWNLOAD_STALL, deadline - time.monotonic()))) as response, open(destination, "wb") as stream:
+            while chunk := response.read(256 * 1024):
+                if time.monotonic() >= deadline:
+                    raise ToolError("rhwp did not finish downloading within the time limit")
+                stream.write(chunk)
     except OSError as error:
         raise ToolError(f"could not download rhwp: {error}") from error
 

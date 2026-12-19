@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import CLI, FAKE_KORDOC
+from tests.conftest import CLI
 
 
 def test_empty_environment_reports_everything_missing(cli):
@@ -73,30 +73,6 @@ def test_doctor_help_states_the_contract(cli):
         assert word in text, word
 
 
-FAKE_NPM = """#!/bin/sh
-# Records the npm cache it was given and lays out a kordoc package where --prefix says.
-prefix=""
-while [ $# -gt 0 ]; do
-  if [ "$1" = "--prefix" ]; then prefix="$2"; fi
-  shift
-done
-printf '%s' "$npm_config_cache" > "$FAKE_NPM_LOG"
-mkdir -p "$prefix/node_modules/kordoc/dist"
-printf '{"version": "4.24.43"}' > "$prefix/node_modules/kordoc/package.json"
-cp "$(dirname "$0")/cli.js" "$prefix/node_modules/kordoc/dist/cli.js"
-"""
-
-
-@pytest.fixture
-def fake_npm(tmp_path):
-    folder = tmp_path / "fake-npm"
-    folder.mkdir()
-    (folder / "npm").write_text(FAKE_NPM)
-    (folder / "npm").chmod(0o755)
-    (folder / "cli.js").write_text(FAKE_KORDOC, encoding="utf-8")
-    return folder
-
-
 def test_doctor_reports_the_data_dir(cli, data):
     assert cli("doctor").json["data_dir"] == str(data)
 
@@ -113,7 +89,7 @@ def test_fix_installs_into_the_data_dir_and_leaves_no_npm_cache(cli, home, data,
     report = result.json
     assert report["fixed"] == ["kordoc"] and report["kordoc"]["ok"] is True
     assert report["kordoc"]["path"] == str(data / "kordoc/node_modules/kordoc/dist/cli.js")
-    npm_cache = Path(log.read_text())
+    npm_cache = Path(log.read_text().strip())
     assert npm_cache.is_relative_to(data) and not npm_cache.exists()  # npm's own cache may be outside what a sandbox lets a session write
     assert not (home / ".cache").exists()
 

@@ -10,7 +10,7 @@ import time
 import warnings
 from pathlib import Path
 
-from . import extract, ooxml, pdf, rhwp
+from . import extract, ooxml, pdf, rhwp, toolbox
 from .extract import ToolUnavailable, Unreadable, UsageProblem
 
 __all__ = ["make_images", "ToolUnavailable", "Unreadable", "UsageProblem"]
@@ -168,10 +168,8 @@ def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) ->
     error_reason = extract.extract(path).error
     if error_reason:
         raise Unreadable(error_reason, f"cannot read: {error_reason}")
-    binary = rhwp.find()
-    if binary is None:
-        raise ToolUnavailable(f"page images need rhwp. {_DOCTOR_HINT}")
     try:
+        binary = rhwp.ensure(time.monotonic() + toolbox.AUTOMATIC_SECONDS)
         _check_pages(pages, rhwp.page_count(path, binary))
         folder = folder_of()
         images = []

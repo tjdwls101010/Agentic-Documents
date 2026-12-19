@@ -188,6 +188,32 @@ def fake_kordoc(data):
     return folder
 
 
+FAKE_NPM = """#!/bin/sh
+# Logs one line per run, the npm cache it was given, then lays out a working fake kordoc where --prefix says.
+prefix=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--prefix" ]; then prefix="$2"; fi
+  shift
+done
+echo "$npm_config_cache" >> "$FAKE_NPM_LOG"
+sleep "${FAKE_NPM_SECONDS:-0}"
+if [ -n "$FAKE_NPM_ERROR" ]; then echo "$FAKE_NPM_ERROR" >&2; exit 1; fi
+mkdir -p "$prefix/node_modules/kordoc/dist"
+printf '{"version": "4.24.43"}' > "$prefix/node_modules/kordoc/package.json"
+cp "$(dirname "$0")/cli.js" "$prefix/node_modules/kordoc/dist/cli.js"
+"""
+
+
+@pytest.fixture
+def fake_npm(tmp_path):
+    folder = tmp_path / "fake-npm"
+    folder.mkdir()
+    (folder / "npm").write_text(FAKE_NPM)
+    (folder / "npm").chmod(0o755)
+    (folder / "cli.js").write_text(FAKE_KORDOC, encoding="utf-8")
+    return folder
+
+
 def kordoc_result(markdown="", pages=None, page_count=None, warnings=None, **extra):
     result = {"success": True, "markdown": markdown, "metadata": {"pageMode": "layout"}, "warnings": warnings or []}
     if pages is not None:

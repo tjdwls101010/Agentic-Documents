@@ -11,8 +11,8 @@ UNITS = {"hancom", "pdf", "ooxml", "rhwp", "kordoc", "extract", "scan", "search"
 # The plan's allowed edges. System units (hancom, pdf, ooxml, rhwp, kordoc) call no other unit but toolbox, the helper that says where installed tools live.
 ALLOWED = {
     "search": {"scan", "rhwp", "normalize"},
-    "reading": {"extract", "kordoc", "rhwp", "pdf", "ooxml", "normalize"},
-    "images": {"extract", "pdf", "rhwp", "ooxml", "kordoc"},
+    "reading": {"extract", "kordoc", "rhwp", "pdf", "ooxml", "normalize", "toolbox"},
+    "images": {"extract", "pdf", "rhwp", "ooxml", "kordoc", "toolbox"},
     "health": {"rhwp", "kordoc", "toolbox"},
     "scan": {"extract", "normalize"},
     "extract": {"hancom", "pdf", "ooxml"},

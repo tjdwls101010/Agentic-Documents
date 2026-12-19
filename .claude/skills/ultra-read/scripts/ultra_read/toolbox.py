@@ -1,8 +1,20 @@
-"""Where the skill's own tools live. Shared by the units that call or install them."""
+"""Where the skill's own tools live, and the rules every install of them follows. Shared by the units that call or install them."""
+import contextlib
 import os
+import sys
+import time
 from pathlib import Path
 
-__all__ = ["data_dir"]
+__all__ = ["AUTOMATIC_SECONDS", "FIX_SECONDS", "InstallBusy", "announce", "data_dir", "install_lock"]
+
+# The Bash tool ends a call after 120 seconds by default and then nothing explains the failure, so an install a read starts gives up before that.
+AUTOMATIC_SECONDS = 90
+FIX_SECONDS = 900
+_LOCK_POLL = 0.2
+
+
+class InstallBusy(Exception):
+    """Another install held the lock until the deadline."""
 
 
 def data_dir() -> Path:
@@ -10,3 +22,26 @@ def data_dir() -> Path:
     # ULTRA_READ_DATA_DIR keeps the tests away from the real tools; it is not part of the commands' contract, so --help does not name it.
     override = os.environ.get("ULTRA_READ_DATA_DIR")
     return Path(override) if override else Path(__file__).resolve().parents[2] / "data"
+
+
+@contextlib.contextmanager
+def install_lock(deadline: float):
+    """Let one install run at a time. Yields the lock's file descriptor: hand it to a child that writes the install, so that the lock lasts as long as that child even if this process is killed."""
+    import fcntl  # Seongjin: POSIX only, so no tool can be installed on Windows. Use msvcrt.locking when the skill is to run there.
+
+    folder = data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".lock", "a") as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise InstallBusy from None
+                time.sleep(_LOCK_POLL)
+        yield handle.fileno()
+
+
+def announce(tool: str, megabytes: int) -> None:
+    print(f"installing {tool} into {data_dir()} (about {megabytes}MB, once)", file=sys.stderr, flush=True)
