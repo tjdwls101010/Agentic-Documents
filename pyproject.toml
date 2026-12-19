@@ -1,5 +1,5 @@
 [project]
-name = "docs-find"
+name = "ultra-read"
 version = "0.1.0"
 description = "Environment for the ultra-read skill's tests and corpus checks. Not used to run the skill (the skill uses the PEP 723 header in cli.py)."
 requires-python = ">=3.11"
