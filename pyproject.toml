@@ -1,7 +1,7 @@
 [project]
 name = "docs-find"
 version = "0.1.0"
-description = "Environment for the clerk skill's tests and corpus checks. Not used to run the skill (the skill uses the PEP 723 header in cli.py)."
+description = "Environment for the ultra-read skill's tests and corpus checks. Not used to run the skill (the skill uses the PEP 723 header in cli.py)."
 requires-python = ">=3.11"
 dependencies = [
     "olefile==0.47",
@@ -23,6 +23,6 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".claude/skills/clerk/scripts", "."]
+pythonpath = [".claude/skills/ultra-read/scripts", "."]
 addopts = "-m 'not slow'"
 markers = ["slow: tests that call the real rhwp and kordoc or read real corpus samples"]

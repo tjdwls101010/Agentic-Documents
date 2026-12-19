@@ -1,5 +1,5 @@
 """Expectations worked out by hand. normalize's promise: folding and the two patterns."""
-from clerk import normalize
+from ultra_read import normalize
 
 
 def counts(query, text, line_wrapped=False):

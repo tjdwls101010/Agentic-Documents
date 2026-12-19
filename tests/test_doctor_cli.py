@@ -89,7 +89,7 @@ def test_fix_installs_into_the_cache_dir_with_its_own_npm_cache_and_a_readme(cli
     assert data["kordoc"]["path"] == str(cache / "kordoc/node_modules/kordoc/dist/cli.js")
     assert log.read_text() == str(cache / "npm-cache")
     readme = (cache / "README.txt").read_text(encoding="utf-8")
-    assert "clerk" in readme and "doctor --fix" in readme
+    assert "ultra-read" in readme and "doctor --fix" in readme
 
 
 def test_the_old_install_location_is_neither_used_nor_removed(cli, home, node_path):

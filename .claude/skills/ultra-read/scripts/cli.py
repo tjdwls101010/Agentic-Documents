@@ -9,7 +9,7 @@
 #     "pypdfium2==5.14.0",
 # ]
 # ///
-"""The clerk skill's only entry point. It holds the parser, help text, dispatch and exit codes only."""
+"""The ultra-read skill's only entry point. It holds the parser, help text, dispatch and exit codes only."""
 import argparse
 import json
 import os
@@ -221,7 +221,7 @@ By format:
 Output (one JSON document): {"kind", "source", "page_basis", "images": [{"page", "path", "width", "height", "source_name"}], "skipped": [{"page", "source_name", "reason"}]}
 path is absolute. BMP is converted to PNG. Formats that cannot be opened, such as EMF and WMF, go to skipped (reason: unsupported_format, too_large).
 
-Where files go: --out-dir, otherwise `.clerk/pages/` in the working folder. Every call writes new files with a random suffix (`<12 hex>_p0007_<6 hex>.png`) and never overwrites an existing name, so calls running at once never share a file and nothing is reused. The folder is created only when writing, together with `.clerk/.gitignore` (`*`). Images older than a day are deleted only in the default folder. Nothing is deleted in --out-dir.
+Where files go: --out-dir, otherwise `.ultra-read/pages/` in the working folder. Every call writes new files with a random suffix (`<12 hex>_p0007_<6 hex>.png`) and never overwrites an existing name, so calls running at once never share a file and nothing is reused. The folder is created only when writing, together with `.ultra-read/.gitignore` (`*`). Images older than a day are deleted only in the default folder. Nothing is deleted in --out-dir.
 The default folder is inside the working folder, so Read opens it without asking. If --out-dir is outside the working folder, Read may ask for permission.
 
 Exit codes:
@@ -247,7 +247,7 @@ Exit codes:
 
 
 def _build_parser():
-    parser = argparse.ArgumentParser(prog="clerk", description=_TOP_HELP, formatter_class=_formatter)
+    parser = argparse.ArgumentParser(prog="ultra-read", description=_TOP_HELP, formatter_class=_formatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
 
     search = commands.add_parser("search", help="search files or folders regardless of format", description=_SEARCH_HELP, formatter_class=_formatter)
@@ -294,7 +294,7 @@ def _print_json(document):
 
 
 def _run_search(args):
-    from clerk import search
+    from ultra_read import search
 
     query = search.Query(args.query, tuple(args.ands), args.regex, args.snippets, args.context, args.ignore_case)
     if args.coverage_only and args.output != "documents":
@@ -308,14 +308,14 @@ def _run_search(args):
 
 
 def _run_text(args):
-    from clerk import scan
+    from ultra_read import scan
 
     scan.stream_text(args.paths, args.glob, sys.stdout, sys.stderr)
     return EXIT_OK
 
 
 def _run_read(args):
-    from clerk import reading
+    from ultra_read import reading
 
     result = reading.read(args.file, pages=args.pages, no_tables=args.no_tables, ocr=args.ocr, offset=args.offset, max_chars=args.max_chars, values_only=args.values_only)
     sys.stdout.write(json.dumps(result.header, ensure_ascii=False) + "\n" + result.text)
@@ -324,14 +324,14 @@ def _run_read(args):
 
 
 def _run_image(args):
-    from clerk import images
+    from ultra_read import images
 
     _print_json(images.make_images(args.file, pages=args.pages, out_dir=args.out_dir, crop=args.crop))
     return EXIT_OK
 
 
 def _run_doctor(args):
-    from clerk import health
+    from ultra_read import health
 
     try:
         _print_json(health.run(fix=args.fix))
@@ -345,7 +345,7 @@ _COMMANDS = {"search": _run_search, "text": _run_text, "read": _run_read, "image
 
 
 def _failure_classes():
-    from clerk import reading, scan, search
+    from ultra_read import reading, scan, search
 
     return {
         "usage": (scan.MissingPath, search.UsageError, reading.UsageProblem),

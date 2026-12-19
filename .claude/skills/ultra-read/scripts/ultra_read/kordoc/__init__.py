@@ -95,7 +95,7 @@ def parse(path, options: dict, *, timeout: float = DEFAULT_TIMEOUT) -> Parsed:
     node = _usable_node()
     request = json.dumps({"id": 1, "cmd": "parse", "file": os.path.abspath(path), "options": options}, ensure_ascii=False)
     # Use an empty temporary folder as the working folder so kordoc's by-products do not land in the user's folder.
-    with tempfile.TemporaryDirectory(prefix="clerk-kordoc-") as folder:
+    with tempfile.TemporaryDirectory(prefix="ultra-read-kordoc-") as folder:
         try:
             completed = _communicate([node, str(_cli()), "parse-worker", "--protocol", str(PROTOCOL)], input_text=request + '\n{"cmd":"quit"}\n', timeout=timeout, cwd=folder)
         except OSError as error:

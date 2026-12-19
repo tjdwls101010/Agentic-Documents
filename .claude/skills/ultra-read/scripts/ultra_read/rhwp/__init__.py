@@ -103,7 +103,7 @@ def _short_link(path, folder: str) -> str:
 
 def markdown_pages(path, binary: str, pages=None) -> MarkdownPages:
     """Give Markdown per page. Without pages (1-based) it is every page. Images come out as `![image N](…)` and the temporary assets are discarded."""
-    with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
+    with tempfile.TemporaryDirectory(prefix="ultra-read-rhwp-") as folder:
         link = _short_link(path, folder)
         output = os.path.join(folder, "out")
         collected = {}
@@ -136,7 +136,7 @@ def page_count(path, binary: str) -> int:
 
 def render_page(path, binary: str, page: int, target, scale: float = 1.0) -> None:
     """Draw the page (1-based) at scale and move it to target. A single page is named `<original name>.png`, so it is picked from an empty temporary folder."""
-    with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
+    with tempfile.TemporaryDirectory(prefix="ultra-read-rhwp-") as folder:
         link = _short_link(path, folder)
         output = os.path.join(folder, "out")
         try:
@@ -176,7 +176,7 @@ def install() -> None:
     target = installed_path()
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="clerk-rhwp-") as folder:
+        with tempfile.TemporaryDirectory(prefix="ultra-read-rhwp-") as folder:
             downloaded = os.path.join(folder, name)
             _download(_RELEASE.format(version=VERSION, name=name), downloaded)
             digest = hashlib.sha256()
@@ -195,7 +195,7 @@ def install() -> None:
 
 
 def _download(url: str, destination: str) -> None:
-    request = urllib.request.Request(url, headers={"User-Agent": "clerk-skill"})
+    request = urllib.request.Request(url, headers={"User-Agent": "ultra-read-skill"})
     try:
         with urllib.request.urlopen(request, timeout=_DOWNLOAD_TIMEOUT) as response, open(destination, "wb") as stream:
             shutil.copyfileobj(response, stream)

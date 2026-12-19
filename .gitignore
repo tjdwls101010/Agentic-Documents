@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 .documents/
 .clerk/
+.ultra-read/
 .DS_Store
 .tmp/
 docs/
