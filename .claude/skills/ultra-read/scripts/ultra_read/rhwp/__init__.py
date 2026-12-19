@@ -34,7 +34,11 @@ _ARCHIVES = {
 
 
 class ToolError(Exception):
-    """rhwp is missing, failed, or its result cannot be trusted."""
+    """rhwp failed on a file, or its result cannot be trusted."""
+
+
+class InstallError(ToolError):
+    """rhwp is missing and could not be installed, whatever the file."""
 
 
 def installed_path() -> Path:
@@ -182,11 +186,11 @@ def ensure(deadline: float) -> str:
                 _install(deadline)
                 found = find()
     except toolbox.InstallBusy as error:
-        raise ToolError("another install was still running at the time limit") from error
+        raise InstallError("cannot install rhwp: another install was still running at the time limit") from error
     except OSError as error:
-        raise ToolError(f"cannot write to {toolbox.data_dir()}: {error}") from error
+        raise InstallError(f"cannot install rhwp: cannot write to {toolbox.data_dir()}: {error}") from error
     if found is None:
-        raise ToolError("rhwp was installed but does not run")
+        raise InstallError("rhwp was installed but does not run")
     return found
 
 
@@ -194,7 +198,7 @@ def _install(deadline: float) -> None:
     """Download the pinned version, check its hash and put it at installed_path()."""
     archive = _ARCHIVES.get((platform.system(), platform.machine()))
     if archive is None:
-        raise ToolError(f"no rhwp release for this platform: {platform.system()} {platform.machine()}")
+        raise InstallError(f"no rhwp release for this platform: {platform.system()} {platform.machine()}")
     name, expected = archive
     target = installed_path()
     toolbox.announce(f"rhwp {VERSION}", 27)
@@ -208,14 +212,14 @@ def _install(deadline: float) -> None:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                     digest.update(chunk)
             if digest.hexdigest() != expected:
-                raise ToolError("the downloaded rhwp has a different hash")
+                raise InstallError("cannot install rhwp: the download has a different hash")
             temporary = target.with_name(target.name + ".part")
             with open(temporary, "wb") as output:
                 _copy_binary(downloaded, output)
             temporary.chmod(0o755)
             os.replace(temporary, target)
     except OSError as error:  # the folder, the temporary folder or the file cannot be written
-        raise ToolError(f"cannot install rhwp to {target}: {error}") from error
+        raise InstallError(f"cannot install rhwp to {target}: {error}") from error
 
 
 def _download(url: str, destination: str, deadline: float) -> None:
@@ -225,10 +229,10 @@ def _download(url: str, destination: str, deadline: float) -> None:
         with urllib.request.urlopen(request, timeout=max(0.1, min(_DOWNLOAD_STALL, deadline - time.monotonic()))) as response, open(destination, "wb") as stream:
             while chunk := response.read(256 * 1024):
                 if time.monotonic() >= deadline:
-                    raise ToolError("rhwp did not finish downloading within the time limit")
+                    raise InstallError("cannot install rhwp: the download did not finish within the time limit")
                 stream.write(chunk)
     except OSError as error:
-        raise ToolError(f"could not download rhwp: {error}") from error
+        raise InstallError(f"cannot install rhwp: the download failed: {error}") from error
 
 
 def _copy_binary(archive_path: str, output) -> None:
@@ -243,4 +247,4 @@ def _copy_binary(archive_path: str, output) -> None:
                 stream = archive.extractfile("rhwp/rhwp")
                 shutil.copyfileobj(stream, output)
     except (KeyError, StopIteration, tarfile.TarError, zipfile.BadZipFile, TypeError, AttributeError) as error:
-        raise ToolError("no executable inside the rhwp archive") from error
+        raise InstallError("cannot install rhwp: no executable inside its archive") from error

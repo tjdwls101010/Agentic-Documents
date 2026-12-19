@@ -146,3 +146,83 @@ def test_search_and_text_install_nothing(cli, data, tmp_path, tools, env, npm_ru
     for command in (["search", "찾는말"], ["text"]):
         assert cli(*command, folder, env=env).code == 0
     assert not data.exists() and npm_runs() == 0
+
+
+# ---------- what exit 4 says ----------
+LASTING = "every session"  # two sessions met the old message, worked around it and told no one for over two weeks
+
+
+def test_a_failed_install_says_the_cause_the_fix_and_what_works_now(cli, tmp_path, tools, env):
+    result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), path_prefix=tools, env={**env, "FAKE_NPM_ERROR": "npm error code ENOTFOUND"})
+    assert result.code == 4 and result.out == ""
+    assert "network" in result.err and "ENOTFOUND" in result.err
+    assert LASTING in result.err and "user" in result.err
+    assert f'uv run "{CLI}" doctor --fix' in result.err
+    assert "`text" in result.err and "`image" in result.err
+
+
+def test_an_npm_error_keeps_its_first_lines(cli, tmp_path, tools, env):
+    # npm names the cause first and the path of its log last; only the last 300 characters used to be kept.
+    long_error = "npm error the cause " + "x" * 2000 + " npm error log path"
+    result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), path_prefix=tools, env={**env, "FAKE_NPM_ERROR": long_error})
+    assert "the cause" in result.err and "log path" in result.err and len(result.err) < 2500
+
+
+def test_an_unwritable_data_dir_is_named(cli, data, tmp_path, tools, env):
+    data.write_text("not a folder")
+    result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), path_prefix=tools, env=env)
+    assert result.code == 4 and "cannot write" in result.err and str(data) in result.err and LASTING in result.err
+
+
+@pytest.mark.parametrize(
+    "make, ways, absent",
+    [
+        (lambda p: docx(p / "a.docx", "본문 " + LONG), ["`text"], ["`image", "--pages all"]),
+        (lambda p: make_pptx(p / "a.pptx", ["하나"]), ["`text"], ["`image", "--pages all"]),
+        (lambda p: hwpx(p / "a.hwpx", "본문 " + LONG), ["`text", "--pages all"], []),
+    ],
+)
+def test_what_works_without_kordoc_depends_on_the_format(cli, tmp_path, tools, env, make, ways, absent):
+    result = cli("read", make(tmp_path), path_prefix=tools, env={**env, "FAKE_NPM_ERROR": "npm error"})
+    assert result.code == 4
+    assert all(way in result.err for way in ways) and not any(way in result.err for way in absent), result.err
+
+
+def test_without_node_the_fix_is_node_not_doctor(cli, tmp_path, fake_npm, env):
+    result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), path_prefix=fake_npm, env=env)
+    assert result.code == 4 and "Node.js" in result.err and "doctor --fix" not in result.err and LASTING in result.err
+
+
+def test_a_failure_on_one_file_is_not_called_a_broken_tool(cli, tmp_path, tools, env, fake_kordoc):
+    result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), path_prefix=tools, env={**env, "FAKE_KORDOC_MODE": "crash_on_documents"})
+    assert result.code == 4 and "this file" in result.err
+    assert "doctor --fix" not in result.err and LASTING not in result.err
+    failed = cli("image", hwpx(tmp_path / "a.hwpx", "본문 " + LONG), "--pages", "1", path_prefix=tools, env={**env, "FAKE_RHWP_MODE": "fail"})
+    assert failed.code == 4 and "this file" in failed.err and "doctor --fix" not in failed.err and LASTING not in failed.err
+
+
+def test_the_fix_command_keeps_the_path_it_was_called_by(isolated, tmp_path, tools, env):
+    # The skill's pre-approval matches the text of the command, so a resolved symlink would ask for permission.
+    link = tmp_path / "링크"
+    link.symlink_to(CLI.parent.parent)
+    called = link / "scripts/cli.py"
+    environment = {**isolated, **env, "PATH": f"{tools}:/usr/bin:/bin", "FAKE_NPM_ERROR": "npm error"}
+    completed = subprocess.run([sys.executable, str(called), "read", str(pdf(tmp_path / "a.pdf", "a " + LONG))], env=environment, capture_output=True, text=True)
+    assert completed.returncode == 4 and f'uv run "{called}" doctor --fix' in completed.stderr
+
+
+@pytest.mark.parametrize("command", ["read", "image"])
+def test_without_rhwp_the_text_is_still_pointed_to(cli, tmp_path, command):
+    result = cli(command, hwpx(tmp_path / "a.hwpx", "본문 " + LONG), "--pages", "1")
+    assert result.code == 4 and LASTING in result.err and "`text" in result.err and "without --pages" in result.err
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+def test_a_sound_install_in_a_read_only_folder_is_not_called_broken(cli, data, tmp_path, tools, env, fake_kordoc):
+    # A sandboxed worker can use the installed tools but not write beside them.
+    data.chmod(0o555)
+    try:
+        result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG), path_prefix=tools, env={**env, "FAKE_KORDOC_MODE": "crash_on_documents"})
+    finally:
+        data.chmod(0o755)
+    assert result.code == 4 and "this file" in result.err and LASTING not in result.err

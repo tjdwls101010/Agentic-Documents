@@ -497,7 +497,7 @@ def test_missing_kordoc_is_exit_4(cli, tmp_path, node_path):
 
 def test_missing_node_is_exit_4(cli, tmp_path, fake_kordoc):
     result = cli("read", pdf(tmp_path / "a.pdf", "a " + LONG))
-    assert result.code == 4 and "doctor --fix" in result.err
+    assert result.code == 4 and "Node.js" in result.err
 
 
 def test_other_kordoc_version_is_refused(cli, tmp_path, node_path, fake_kordoc):

@@ -30,8 +30,11 @@ def split(completed):
     return json.loads(head), body
 
 
-def test_doctor_says_ok_here():
-    data = json.loads(real("doctor").stdout)
+def test_doctor_fix_makes_everything_ok_here():
+    # A new clone or worktree starts without the tools.
+    fixed = real("doctor", "--fix", timeout=900)
+    assert fixed.returncode == 0, fixed.stderr
+    data = json.loads(fixed.stdout)
     assert data["rhwp"]["ok"] and data["kordoc"]["ok"] and data["node"]["ok"]
 
 
@@ -143,6 +146,35 @@ def test_fix_recovers_an_empty_environment(tmp_path):
     assert data["rhwp"]["ok"]
     head, body = split(real("read", FIXTURES / "equation_real.hwp", "--pages", "1", env=env_no_rhwp))
     assert body.startswith("[p.1]\n")
+
+
+@pytest.mark.skipif(shutil.which("npm") is None, reason="npm is not installed")
+def test_first_reads_install_for_real_and_a_lost_part_is_repaired(tmp_path):
+    data_dir = tmp_path / "data"
+    env = {"ULTRA_READ_DATA_DIR": str(data_dir), "PATH": ":".join(p for p in os.environ["PATH"].split(":") if not os.path.exists(os.path.join(p, "rhwp")))}
+    head, body = split(real("read", FIXTURES / "two_pages_real.pdf", env=env))
+    assert head["page_count"] == 2 and "소비자" in body
+    for command in ("read", "image"):
+        shutil.rmtree(data_dir / "bin", ignore_errors=True)
+        drawn = real(command, FIXTURES / "equation_real.hwp", "--pages", "1", env=env, cwd=tmp_path)
+        assert drawn.returncode == 0 and "installing rhwp" in drawn.stderr, drawn.stderr
+    # Without pdfjs-dist the worker still starts and says it is ready; only a PDF shows the loss.
+    shutil.rmtree(data_dir / "kordoc/node_modules/pdfjs-dist")
+    assert json.loads(real("doctor", env=env).stdout)["kordoc"]["ok"] is False
+    repaired = real("read", FIXTURES / "two_pages_real.pdf", env=env)
+    assert repaired.returncode == 0 and "installing kordoc" in repaired.stderr
+    assert sorted(os.listdir(data_dir)) == [".lock", "bin", "kordoc"]
+
+
+def test_ocr_models_are_kept_with_the_tools(tmp_path):
+    installed = json.loads(real("doctor").stdout)
+    assert installed["kordoc"]["ok"]
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "kordoc").symlink_to(Path(installed["data_dir"]) / "kordoc")
+    completed = real("read", FIXTURES / "two_pages_real.pdf", "--pages", "1", "--ocr", env={"ULTRA_READ_DATA_DIR": str(data_dir), "HOME": str(tmp_path)})
+    assert completed.returncode == 0, completed.stderr
+    assert any(path.is_file() for path in (data_dir / "ocr-models").rglob("*")) and not (tmp_path / ".cache/kordoc").exists()
 
 
 def test_real_hwp_page_of_a_spaced_phrase_skips_a_page_where_it_is_one_word():

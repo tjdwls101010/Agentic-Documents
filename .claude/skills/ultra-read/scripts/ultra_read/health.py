@@ -18,12 +18,12 @@ def run(*, fix: bool = False) -> dict:
                 rhwp.ensure(deadline)
                 fixed.append("rhwp")
         except rhwp.ToolError as error:
-            failures.append(f"rhwp: {error}")
+            failures.append(str(error))
         try:
             if kordoc.ensure(deadline):
                 fixed.append("kordoc")
         except kordoc.ToolError as error:
-            failures.append(f"kordoc: {error}")
+            failures.append(str(error))
     if failures:
         raise FixFailed("; ".join(failures))
     return {

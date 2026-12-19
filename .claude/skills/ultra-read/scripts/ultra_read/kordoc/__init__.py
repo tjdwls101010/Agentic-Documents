@@ -1,6 +1,7 @@
 """Call the kordoc worker. Its CLI cannot turn OCR off, so `parse-worker --protocol 2` is used."""
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -16,6 +17,7 @@ VERSION = "4.24.43"
 PROTOCOL = 2
 DEFAULT_TIMEOUT = 120.0
 _STATUS_TIMEOUT = 30
+_NETWORK = re.compile(r"ECONNREFUSED|ECONNRESET|ENETUNREACH|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|network", re.IGNORECASE)
 _CHECK_TEXT = "ultra-read install check"
 # Names an install leaves beside kordoc/ when it is killed; the next one clears them.
 _STAGING = ".staging-"
@@ -55,6 +57,11 @@ class Parsed(NamedTuple):
 
 def installed_root() -> Path:
     return toolbox.data_dir() / "kordoc"
+
+
+def _environment() -> dict:
+    # kordoc keeps its OCR models in ~/.cache unless told otherwise, and that is where a disk cleaner reaches.
+    return {**os.environ, "KORDOC_MODEL_CACHE": str(toolbox.data_dir() / "ocr-models")}
 
 
 def _cli(root: Path) -> Path:
@@ -111,7 +118,7 @@ def _parse_with(root: Path, path, options: dict, timeout: float) -> Parsed:
     # Use an empty temporary folder as the working folder so kordoc's by-products do not land in the user's folder.
     with tempfile.TemporaryDirectory(prefix="ultra-read-kordoc-") as folder:
         try:
-            completed = _communicate([node, str(_cli(root)), "parse-worker", "--protocol", str(PROTOCOL)], input_text=request + '\n{"cmd":"quit"}\n', timeout=timeout, cwd=folder)
+            completed = _communicate([node, str(_cli(root)), "parse-worker", "--protocol", str(PROTOCOL)], input_text=request + '\n{"cmd":"quit"}\n', timeout=timeout, cwd=folder, env=_environment())
         except OSError as error:
             raise ToolError(str(error), "bad_answer") from error
     lines = completed.stdout.splitlines()
@@ -191,7 +198,7 @@ def ocr_status() -> dict:
     try:
         root = installed_root()
         node = _usable_node(root)
-        completed = _communicate([node, str(_cli(root)), "check-ocr-models", "--status-only"], input_text=None, timeout=_STATUS_TIMEOUT)
+        completed = _communicate([node, str(_cli(root)), "check-ocr-models", "--status-only"], input_text=None, timeout=_STATUS_TIMEOUT, env=_environment())
         return {"ready": bool(json.loads(completed.stdout).get("allReady"))}
     except (ToolError, OSError, ValueError, AttributeError):
         return {"ready": None}
@@ -201,9 +208,12 @@ def ensure(deadline: float) -> bool:
     """Make the installed kordoc usable and say whether that took an install. Raises ToolError (no_node, install_failed) when it cannot; nothing runs past the deadline (time.monotonic)."""
     if shutil.which("node") is None:
         raise ToolError("node is not installed", "no_node")
+    root = installed_root()
+    # Before the lock: a sandboxed caller may use a sound install but not write the lock beside it.
+    if _problem_in(root, _check_seconds(deadline)) is None:
+        return False
     try:
         with toolbox.install_lock(deadline) as lock:
-            root = installed_root()
             # Another process may have repaired it while this one waited.
             if _problem_in(root, _check_seconds(deadline)) is None:
                 return False
@@ -214,9 +224,9 @@ def ensure(deadline: float) -> bool:
             _install(root, lock, deadline)
             return True
     except toolbox.InstallBusy as error:
-        raise ToolError("another install was still running at the time limit", "install_failed") from error
+        raise ToolError("cannot install kordoc: another install was still running at the time limit", "install_failed") from error
     except OSError as error:
-        raise ToolError(f"cannot write to {toolbox.data_dir()}: {error}", "install_failed") from error
+        raise ToolError(f"cannot install kordoc: cannot write to {toolbox.data_dir()}: {error}", "install_failed") from error
 
 
 def _seconds_left(deadline: float) -> float:
@@ -251,9 +261,10 @@ def _install(root: Path, lock: int, deadline: float) -> None:
         try:
             completed = _communicate(arguments, input_text=None, timeout=_seconds_left(deadline), env=environment, pass_fds=(lock,))
         except ToolError as error:
-            raise ToolError("npm did not finish installing kordoc within the time limit", "install_failed") from error
+            raise ToolError("cannot install kordoc: npm did not finish within the time limit", "install_failed") from error
         if completed.returncode != 0:
-            raise ToolError(f"npm could not install kordoc: {_shorten(completed.stderr)}", "install_failed")
+            cause = "the network could not be reached" if _NETWORK.search(completed.stderr) else "npm failed"
+            raise ToolError(f"cannot install kordoc: {cause}: {_shorten(completed.stderr)}", "install_failed")
         problem = _problem_in(staged, _check_seconds(deadline))
         if problem is not None:
             raise ToolError(f"kordoc was installed but does not work: {problem}", "install_failed")
