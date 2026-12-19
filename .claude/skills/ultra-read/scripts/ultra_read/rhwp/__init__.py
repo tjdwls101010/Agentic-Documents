@@ -13,6 +13,8 @@ import zipfile
 from pathlib import Path
 from typing import NamedTuple
 
+from .. import toolbox
+
 VERSION = "0.8.7"
 PAGE_TEXT_TIMEOUT = 30.0
 _MARKDOWN_TIMEOUT = 60.0
@@ -35,7 +37,7 @@ class ToolError(Exception):
 
 
 def installed_path() -> Path:
-    return Path.home() / ".cache/clerk/bin/rhwp"
+    return toolbox.data_dir() / "bin/rhwp"
 
 
 def _run(arguments, *, timeout: float) -> subprocess.CompletedProcess:
@@ -168,7 +170,7 @@ def status() -> dict:
 
 
 def install() -> None:
-    """Download the pinned version, check its hash and put it at ~/.cache/clerk/bin/rhwp."""
+    """Download the pinned version, check its hash and put it at installed_path()."""
     archive = _ARCHIVES.get((platform.system(), platform.machine()))
     if archive is None:
         raise ToolError(f"no rhwp release for this platform: {platform.system()} {platform.machine()}")

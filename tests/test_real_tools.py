@@ -126,21 +126,20 @@ def test_real_kordoc_read_of_encrypted_is_exit_3():
 
 @pytest.mark.skipif(shutil.which("npm") is None, reason="npm is not installed")
 def test_fix_recovers_an_empty_environment(tmp_path):
-    home = tmp_path / "빈환경"
-    home.mkdir()
-    env = {"HOME": str(home), "npm_config_cache": str(tmp_path / "npm")}
+    data_dir = tmp_path / "빈환경"
+    env = {"ULTRA_READ_DATA_DIR": str(data_dir)}
     fixed = real("doctor", "--fix", env=env, timeout=900)
     assert fixed.returncode == 0, fixed.stderr
     data = json.loads(fixed.stdout)
     assert "kordoc" in data["fixed"] and data["kordoc"]["ok"] and data["rhwp"]["ok"]
-    assert str(home) in data["kordoc"]["path"]
+    assert str(data_dir) in data["kordoc"]["path"]
     # If the rhwp on PATH is already the right version nothing is downloaded. PATH is emptied to check the download path too.
     env_no_rhwp = {**env, "PATH": ":".join(p for p in os.environ["PATH"].split(":") if not os.path.exists(os.path.join(p, "rhwp")))}
     fixed = real("doctor", "--fix", env=env_no_rhwp, timeout=300)
     assert fixed.returncode == 0, fixed.stderr
     data = json.loads(fixed.stdout)
-    assert data["fixed"] == ["rhwp"] and data["rhwp"]["path"] == str(home / ".cache/clerk/bin/rhwp")
-    assert data["cache_dir"] == str(home / ".cache/clerk") and (home / ".cache/clerk/README.txt").exists()
+    assert data["fixed"] == ["rhwp"] and data["rhwp"]["path"] == str(data_dir / "bin/rhwp")
+    assert data["data_dir"] == str(data_dir)
     assert data["rhwp"]["ok"]
     head, body = split(real("read", FIXTURES / "equation_real.hwp", "--pages", "1", env=env_no_rhwp))
     assert body.startswith("[p.1]\n")

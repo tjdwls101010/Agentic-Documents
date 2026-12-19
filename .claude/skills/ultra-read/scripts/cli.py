@@ -232,17 +232,17 @@ Exit codes:
 130: interrupted.
 """
 
-_DOCTOR_HELP = """Report the state of rhwp, Node, kordoc and the OCR models. --fix installs the pinned versions, leaves tools that already match untouched, and rewrites README.txt in the cache folder.
+_DOCTOR_HELP = """Report the state of rhwp, Node, kordoc and the OCR models. --fix installs the pinned versions and leaves tools that already match untouched.
 
 Where they are needed: rhwp 0.8.7 for hwp and hwpx pages, page reads and page images. Node and kordoc 4.24.43 for reading pdf, docx and pptx and for whole-file hwp and hwpx reads. search, text and xlsx reads work without them (only hwp and hwpx pages are empty, and notes says so).
-Install locations, all under cache_dir ~/.cache/clerk: rhwp at bin/rhwp (hash-checked, about 27MB), kordoc at kordoc/ (npm, about 461MB, with npm's cache at npm-cache/, about 203MB). --fix also writes README.txt there saying what the folder is. Anything there is safe to delete; --fix downloads it again. rhwp is looked for at its install location, then on PATH; kordoc only at its install location. Other versions are not used. The old location ~/.cache/documents is neither used nor removed.
+Install locations, all under data_dir (data/ in the skill's folder): rhwp at bin/rhwp (hash-checked, about 27MB), kordoc at kordoc/ (npm, about 461MB). Anything there is safe to delete; --fix downloads it again. rhwp is looked for at its install location, then on PATH; kordoc only at its install location. Other versions are not used.
 OCR models are not installed here. kordoc downloads them the first time `read --ocr` is used.
 
-Output (one JSON document): {"cache_dir", "rhwp": {"path", "version", "ok"}, "node": {...}, "kordoc": {...}, "ocr_models": {"ready"}, "fixed": [what this run installed]}
+Output (one JSON document): {"data_dir", "rhwp": {"path", "version", "ok"}, "node": {...}, "kordoc": {...}, "ocr_models": {"ready"}, "fixed": [what this run installed]}
 
 Exit codes:
 0: success (also 0 when tools are missing, unless --fix; ok reports it).
-4: an install by --fix failed, including when the cache folder cannot be written (the message names the path).
+4: an install by --fix failed, including when data_dir cannot be written (the message names the path).
 """
 
 

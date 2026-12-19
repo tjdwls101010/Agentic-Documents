@@ -1,6 +1,8 @@
 .claude/*
 !.claude/skills/
 !.claude/plans/
+# The skill installs its tools here (about 490MB)
+.claude/skills/*/data/
 __pycache__/
 .venv/
 .pytest_cache/

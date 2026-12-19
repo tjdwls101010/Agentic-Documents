@@ -520,25 +520,16 @@ def alive(pid):
     return True
 
 
-def test_hanging_kordoc_is_killed_with_descendants(tmp_path, home, node_path, fake_kordoc):
+def test_hanging_kordoc_is_killed_with_descendants(tmp_path, isolated, monkeypatch, node_path, fake_kordoc):
     from ultra_read import kordoc
 
     pidfile = tmp_path / "pid"
-    environment = {**os.environ, "HOME": str(home), "PATH": f"{node_path}:/usr/bin:/bin", "FAKE_KORDOC_MODE": "hang", "FAKE_KORDOC_PIDFILE": str(pidfile)}
-    keys = ("HOME", "PATH", "FAKE_KORDOC_MODE", "FAKE_KORDOC_PIDFILE")
-    saved = {key: os.environ.get(key) for key in keys}
-    os.environ.update({key: environment[key] for key in keys})
-    try:
-        started = time.monotonic()
-        with pytest.raises(kordoc.ToolError):
-            kordoc.parse(str(tmp_path / "x.pdf"), {}, timeout=1.5)
-        assert time.monotonic() - started < 15
-    finally:
-        for key, value in saved.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+    for key, value in {**isolated, "PATH": f"{node_path}:/usr/bin:/bin", "FAKE_KORDOC_MODE": "hang", "FAKE_KORDOC_PIDFILE": str(pidfile)}.items():
+        monkeypatch.setenv(key, value)
+    started = time.monotonic()
+    with pytest.raises(kordoc.ToolError):
+        kordoc.parse(str(tmp_path / "x.pdf"), {}, timeout=1.5)
+    assert time.monotonic() - started < 15
     deadline = time.monotonic() + 5
     pids = [int(item) for item in pidfile.read_text().split()]
     assert len(pids) == 2

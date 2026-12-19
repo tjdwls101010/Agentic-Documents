@@ -27,22 +27,34 @@ class Run:
 
 @pytest.fixture
 def home(tmp_path):
-    """An empty home without the skill's installed tools."""
     path = tmp_path / "빈홈"
     path.mkdir()
     return path
 
 
 @pytest.fixture
-def cli(home, tmp_path):
+def data(tmp_path):
+    """The skill's data folder for this test. It does not exist yet: no tool is installed."""
+    return tmp_path / "설치본"
+
+
+# Nothing a fast test starts may download: npm and urllib both take these and fail at once.
+NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")} | {"npm_config_fetch_retries": "0"}
+
+
+@pytest.fixture
+def isolated(home, data):
+    """The environment every process a test starts must get, so that no test reads or writes the real installed tools."""
+    return {**{k: v for k, v in os.environ.items() if k != "COLUMNS"}, **NO_NETWORK, "HOME": str(home), "ULTRA_READ_DATA_DIR": str(data)}
+
+
+@pytest.fixture
+def cli(isolated, tmp_path):
     """Call cli.py as a real subprocess. By default rhwp is not on PATH."""
 
     def run(*args, cwd=None, path_prefix=None, env=None, timeout=120, stdin=None):
-        environment = {k: v for k, v in os.environ.items() if k not in ("PATH", "HOME", "COLUMNS")}
         system_path = "/usr/bin:/bin"
-        environment["PATH"] = f"{path_prefix}:{system_path}" if path_prefix else system_path
-        environment["HOME"] = str(home)
-        environment.update(env or {})
+        environment = {**isolated, "PATH": f"{path_prefix}:{system_path}" if path_prefix else system_path, **(env or {})}
         completed = subprocess.run(
             [sys.executable, str(CLI), *map(str, args)],
             cwd=cwd or tmp_path,
@@ -160,9 +172,9 @@ def node_path():
 
 
 @pytest.fixture
-def fake_kordoc(home):
+def fake_kordoc(data):
     """Put a fake kordoc at the install location. The slow tests check the real contract."""
-    folder = home / ".cache/clerk/kordoc/node_modules/kordoc"
+    folder = data / "kordoc/node_modules/kordoc"
     (folder / "dist").mkdir(parents=True)
     (folder / "package.json").write_text(json.dumps({"version": "4.24.43"}), encoding="utf-8")
     (folder / "dist/cli.js").write_text(FAKE_KORDOC, encoding="utf-8")

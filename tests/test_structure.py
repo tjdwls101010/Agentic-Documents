@@ -6,22 +6,23 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / ".claude/skills/ultra-read/scripts"
 PACKAGE = SCRIPTS / "ultra_read"
 
-UNITS = {"hancom", "pdf", "ooxml", "rhwp", "kordoc", "extract", "scan", "search", "reading", "images", "health", "normalize"}
+UNITS = {"hancom", "pdf", "ooxml", "rhwp", "kordoc", "extract", "scan", "search", "reading", "images", "health", "normalize", "toolbox"}
 
-# The plan's allowed edges. System units (hancom, pdf, ooxml, rhwp, kordoc) call no other unit.
+# The plan's allowed edges. System units (hancom, pdf, ooxml, rhwp, kordoc) call no other unit but toolbox, the helper that says where installed tools live.
 ALLOWED = {
     "search": {"scan", "rhwp", "normalize"},
     "reading": {"extract", "kordoc", "rhwp", "pdf", "ooxml", "normalize"},
     "images": {"extract", "pdf", "rhwp", "ooxml", "kordoc"},
-    "health": {"rhwp", "kordoc"},
+    "health": {"rhwp", "kordoc", "toolbox"},
     "scan": {"extract", "normalize"},
     "extract": {"hancom", "pdf", "ooxml"},
     "normalize": set(),
     "hancom": set(),
     "pdf": set(),
     "ooxml": set(),
-    "rhwp": set(),
-    "kordoc": set(),
+    "rhwp": {"toolbox"},
+    "kordoc": {"toolbox"},
+    "toolbox": set(),
 }
 CLI_ALLOWED = {"search", "reading", "images", "health", "scan"}
 

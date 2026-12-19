@@ -571,11 +571,10 @@ def test_text_follows_the_same_scope_rules(cli, tmp_path):
         assert [r[2] for r in parse_text(reordered.out)] == ["둘째"], roots
 
 
-def test_text_into_a_closed_pipe_ends_quietly(tmp_path, home):
+def test_text_into_a_closed_pipe_ends_quietly(tmp_path, isolated):
     for number in range(30):
         hwpx(tmp_path / f"{number}.hwpx", "글 " + LONG)
-    env = {**os.environ, "HOME": str(home)}
-    process = subprocess.Popen([sys.executable, str(CLI), "text", str(tmp_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    process = subprocess.Popen([sys.executable, str(CLI), "text", str(tmp_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=isolated)
     process.stdout.readline()
     process.stdout.close()
     _, err = process.communicate(timeout=60)
@@ -584,11 +583,10 @@ def test_text_into_a_closed_pipe_ends_quietly(tmp_path, home):
 
 
 # ---------- interruption ----------
-def test_interrupt_ends_with_130(tmp_path, home):
+def test_interrupt_ends_with_130(tmp_path, isolated):
     for number in range(400):
         pdf(tmp_path / f"{number}.pdf", "text " + LONG)
-    env = {**os.environ, "HOME": str(home)}
-    process = subprocess.Popen([sys.executable, str(CLI), "search", "x", str(tmp_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
+    process = subprocess.Popen([sys.executable, str(CLI), "search", "x", str(tmp_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=isolated, start_new_session=True)
     time.sleep(0.5)
     os.killpg(process.pid, signal.SIGINT)
     _, err = process.communicate(timeout=60)

@@ -8,6 +8,8 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
+from .. import toolbox
+
 VERSION = "4.24.43"
 PROTOCOL = 2
 DEFAULT_TIMEOUT = 120.0
@@ -36,12 +38,7 @@ class Parsed(NamedTuple):
 
 
 def installed_root() -> Path:
-    return Path.home() / ".cache/clerk/kordoc"
-
-
-def _npm_cache() -> Path:
-    # npm's own cache (~/.npm/_cacache) may be outside what the Bash sandbox lets a session write, so installs use one beside the tools.
-    return Path.home() / ".cache/clerk/npm-cache"
+    return toolbox.data_dir() / "kordoc"
 
 
 def _package() -> Path:
@@ -149,15 +146,12 @@ def install() -> None:
     if npm is None:
         raise ToolError("npm is not installed. Install Node.js")
     root = installed_root()
-    for folder in (root, _npm_cache()):
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            raise ToolError(f"cannot create {folder} to install kordoc: {error}") from error
-    environment = {**os.environ, "npm_config_cache": str(_npm_cache())}
     try:
-        completed = _communicate([npm, "install", "--prefix", str(root), f"kordoc@{VERSION}", "--no-audit", "--no-fund"], input_text=None, timeout=_INSTALL_TIMEOUT, env=environment)
+        root.mkdir(parents=True, exist_ok=True)
+        # npm's own cache (~/.npm/_cacache) may be outside what the Bash sandbox lets a session write, and 203MB of it is of no use afterwards.
+        with tempfile.TemporaryDirectory(prefix=".npm-cache-", dir=root.parent) as cache:
+            completed = _communicate([npm, "install", "--prefix", str(root), f"kordoc@{VERSION}", "--no-audit", "--no-fund"], input_text=None, timeout=_INSTALL_TIMEOUT, env={**os.environ, "npm_config_cache": cache})
     except OSError as error:
-        raise ToolError(str(error)) from error
+        raise ToolError(f"cannot install kordoc to {root}: {error}") from error
     if completed.returncode != 0:
         raise ToolError(f"kordoc install failed: {completed.stderr.strip()[-300:]}")
