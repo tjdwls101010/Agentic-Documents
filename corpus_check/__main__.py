@@ -3,11 +3,11 @@
 The skill is called through cli.py only (the real contract). Expectations come from where the skill cannot reach: same-named PDFs, rhwp, kordoc md.
 """
 import argparse
+import functools
 import json
 import os
 import random
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -118,8 +118,9 @@ def pdf_recall(documents):
     }
 
 
+@functools.lru_cache
 def rhwp_binary():
-    return os.path.expanduser("~/.cache/clerk/bin/rhwp") if os.path.exists(os.path.expanduser("~/.cache/clerk/bin/rhwp")) else shutil.which("rhwp")
+    return json.loads(subprocess.run(["uv", "run", str(CLI), "doctor"], capture_output=True, text=True, check=True).stdout)["rhwp"]["path"]
 
 
 def rhwp_pages(path):

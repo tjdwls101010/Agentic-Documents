@@ -1,10 +1,11 @@
 """read: per-format paths, reading on, warnings."""
 import os
 import re
+import time
 import unicodedata
 from typing import NamedTuple
 
-from . import extract, kordoc, normalize, ooxml, pdf, rhwp
+from . import extract, kordoc, normalize, ooxml, pdf, rhwp, toolbox
 from .extract import ToolUnavailable, Unreadable, UsageProblem
 
 __all__ = ["Reading", "read", "ToolUnavailable", "Unreadable", "UsageProblem"]
@@ -52,7 +53,16 @@ _KORDOC_MESSAGES = {
 # kordoc gives one code, OCR_FAILED, both to a page whose OCR could not run (a model download without network, a timeout) and to a page where OCR ran and found nothing. Only its message tells them apart; this phrase marks the second.
 _OCR_FOUND_NOTHING = "OCR \uacb0\uacfc \uc5c6\uc74c"  # kordoc's Korean for "OCR result: none", escaped as in kordoc's own bundle
 _OCR_HINT = "OCR could not run (the first use downloads the models and needs the network). Look at the pages with `image` instead"
-_DOCTOR_HINT = "Install it or check its state with `doctor --fix`"
+# What still reads a format while kordoc or rhwp is missing.
+_WITHOUT_KORDOC = {
+    "pdf": "Without it, `text FILE` gives the text and `image FILE --pages R` draws the pages.",
+    "docx": "Without it, `text FILE` gives the text.",
+    "pptx": "Without it, `text FILE` gives the text.",
+    "hwp": "Without it, `text FILE` still works, and so does `read FILE --pages all`, which uses rhwp.",
+    "hwpx": "Without it, `text FILE` still works, and so does `read FILE --pages all`, which uses rhwp.",
+}
+_NOTHING_ELSE_READS_IT = "No other command here reads this format."
+_WITHOUT_RHWP = "Without it, `text FILE` still works, and so does `read FILE` without --pages, which uses kordoc."
 _REASON_TEXT = {
     "encrypted": "it is password-protected",
     "distribution": "it is a distribution document and its body is encrypted",
@@ -255,11 +265,31 @@ def _blank_slides(path: str):
     return blank
 
 
-def _kordoc_parse(path: str, options: dict, *, timeout: float = kordoc.DEFAULT_TIMEOUT) -> kordoc.Parsed:
+def _tool_unavailable(error: kordoc.ToolError, kind: str) -> ToolUnavailable:
+    """Tell a tool that is missing for every session from a failure on this one file, where a repair would change nothing."""
+    ways = _WITHOUT_KORDOC.get(kind, _NOTHING_ELSE_READS_IT)
+    if error.reason == "no_node":
+        return ToolUnavailable(f"{error}, and kordoc, which reads this format, needs it. Install Node.js, which brings npm. {toolbox.lasts()} {ways}")
+    if error.reason in ("install_failed", "not_installed", "busy"):
+        return ToolUnavailable(f"{error}. {toolbox.way_out(busy=error.reason == 'busy')} {ways}")
+    if error.reason == "missing_part":
+        return ToolUnavailable(f"{error}. Its install passes a check on a small PDF; if this repeats, delete {kordoc.installed_root()} and the next read installs it again. {ways}")
+    return ToolUnavailable(f"kordoc failed on this file: {error}. {ways}")
+
+
+def _kordoc_parse(path: str, kind: str, options: dict, deadline: float, *, timeout: float = kordoc.DEFAULT_TIMEOUT) -> kordoc.Parsed:
+    """Parse, putting a missing or broken kordoc right first when that is what failed. The one retry follows either a repair or a check that found the install sound."""
+    request = {"ocr": False, "images": False, "tableFormat": "gfm", **options}
     try:
-        return kordoc.parse(path, {"ocr": False, "images": False, "tableFormat": "gfm", **options}, timeout=timeout)
+        try:
+            return kordoc.parse(path, request, timeout=timeout)
+        except kordoc.ToolError as error:
+            if error.reason not in kordoc.REPAIRABLE:
+                raise
+        kordoc.ensure(deadline)
+        return kordoc.parse(path, request, timeout=timeout)
     except kordoc.ToolError as error:
-        raise ToolUnavailable(f"{error}. {_DOCTOR_HINT}") from error
+        raise _tool_unavailable(error, kind) from error
 
 
 def _failure_reason(failure: kordoc.ParseFailure) -> Unreadable:
@@ -292,7 +322,7 @@ class _Assembled(NamedTuple):
     extra: dict
 
 
-def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
+def _read_pdf(path: str, pages, no_tables: bool, ocr: bool, deadline: float) -> _Assembled:
     try:
         count = pdf.page_count(path)
     except pdf.DocumentError as error:
@@ -310,10 +340,8 @@ def _read_pdf(path: str, pages, no_tables: bool, ocr: bool) -> _Assembled:
         options["ocr"] = True
     timeout = _OCR_SECONDS_PER_PAGE * len(pages) + _OCR_SECONDS_BASE if ocr else kordoc.DEFAULT_TIMEOUT
     try:
-        parsed = _kordoc_parse(path, options, timeout=timeout)
+        parsed = _kordoc_parse(path, "pdf", options, deadline, timeout=timeout)
     except kordoc.ParseFailure as failure:
-        if failure.code == "MISSING_DEPENDENCY":
-            raise ToolUnavailable(f"kordoc is missing a part it needs: {failure.message}. {_DOCTOR_HINT}") from failure
         if ocr and failure.code not in _KORDOC_CODES_TO_REASON:
             raise ToolUnavailable(f"{_OCR_HINT}: {failure.code}: {failure.message}") from failure
         if failure.code != "IMAGE_BASED_PDF":
@@ -366,13 +394,11 @@ def _image_counts(markdown_by_page: dict) -> dict:
     return counts
 
 
-def _read_hancom(path: str, kind: str, pages) -> _Assembled:
+def _read_hancom(path: str, kind: str, pages, deadline: float) -> _Assembled:
     _validate_by_extract(path)
-    binary = rhwp.find()
     if pages:
-        if binary is None:
-            raise ToolUnavailable(f"reading by page needs rhwp. {_DOCTOR_HINT}")
         try:
+            binary = rhwp.ensure(deadline)
             if pages == "all":  # one Markdown export gives every page and the count
                 found = rhwp.markdown_pages(path, binary)
                 count = found.page_count
@@ -381,8 +407,10 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
                 count = rhwp.page_count(path, binary)
                 _check_pages(pages, count)
                 found = rhwp.markdown_pages(path, binary, pages)
+        except rhwp.InstallError as error:
+            raise ToolUnavailable(f"reading by page needs rhwp. {error}. {toolbox.way_out(busy=error.busy)} {_WITHOUT_RHWP}") from error
         except rhwp.ToolError as error:
-            raise ToolUnavailable(f"rhwp failed: {error}. {_DOCTOR_HINT}") from error
+            raise ToolUnavailable(f"rhwp failed on this file: {error}. {_WITHOUT_RHWP}") from error
         raw = {page: found.pages[page] for page in pages if page in found.pages}
         text, spans = _join_pages({page: clean_markdown(value) for page, value in raw.items()})
         images = _image_counts(raw)
@@ -392,35 +420,33 @@ def _read_hancom(path: str, kind: str, pages) -> _Assembled:
         warnings += _page_count_warning(path, count)
         return _Assembled(kind, count, "estimated", text, spans, images, warnings, {})
     try:
-        parsed = _kordoc_parse(path, {})
+        parsed = _kordoc_parse(path, kind, {}, deadline)
     except kordoc.ParseFailure as failure:
         raise _failure_reason(failure) from failure
     text = clean_markdown(parsed.markdown)
     warnings = _kordoc_warnings(parsed.warnings)
-    if binary is None:
-        warnings.append(_warning("page_count_unavailable", [], f"the page count and pages with images are unknown. {_DOCTOR_HINT}"))
-        return _Assembled(kind, None, "none", text, {}, None, warnings, {})
     try:
-        found = rhwp.markdown_pages(path, binary)
+        found = rhwp.markdown_pages(path, rhwp.ensure(deadline))
     except rhwp.ToolError as error:
-        warnings.append(_warning("page_count_unavailable", [], f"the page count and pages with images are unknown: {error}. {_DOCTOR_HINT}"))
+        fix = f". {toolbox.way_out(busy=error.busy, what='counting its pages')}" if isinstance(error, rhwp.InstallError) else ""
+        warnings.append(_warning("page_count_unavailable", [], f"the page count and pages with images are unknown: {error}{fix}"))
         return _Assembled(kind, None, "none", text, {}, None, warnings, {})
     warnings += _page_count_warning(path, found.page_count)
     return _Assembled(kind, found.page_count, "estimated", text, {}, _image_counts(found.pages), warnings, {})
 
 
-def _read_docx(path: str, pages) -> _Assembled:
+def _read_docx(path: str, pages, deadline: float) -> _Assembled:
     if pages:
         raise UsageProblem("docx has no pages. Read on with `--offset`")
     _validate_by_extract(path)
     try:
-        parsed = _kordoc_parse(path, {})
+        parsed = _kordoc_parse(path, "docx", {}, deadline)
     except kordoc.ParseFailure as failure:
         raise _failure_reason(failure) from failure
     return _Assembled("docx", None, "none", clean_markdown(parsed.markdown), {}, None, _kordoc_warnings(parsed.warnings), {})
 
 
-def _read_pptx(path: str, pages) -> _Assembled:
+def _read_pptx(path: str, pages, deadline: float) -> _Assembled:
     try:
         count = len(ooxml.slide_media(path))
     except ooxml.DocumentError as error:
@@ -430,7 +456,7 @@ def _read_pptx(path: str, pages) -> _Assembled:
     if pages:
         _check_pages(pages, count)
     try:
-        parsed = _kordoc_parse(path, {"pages": list(pages)} if pages else {})
+        parsed = _kordoc_parse(path, "pptx", {"pages": list(pages)} if pages else {}, deadline)
     except kordoc.ParseFailure as failure:
         raise _failure_reason(failure) from failure
     raw = dict(parsed.pages)
@@ -490,11 +516,11 @@ def _read_xlsx(path: str, pages, values_only: bool = False) -> _Assembled:
     return _Assembled("xlsx", count, "sheet", "\n\n".join(pieces), spans, {}, warnings, extra)
 
 
-def _read_by_kordoc_only(path: str, kind: str, pages) -> _Assembled:
+def _read_by_kordoc_only(path: str, kind: str, pages, deadline: float) -> _Assembled:
     if pages:
         raise UsageProblem(f"{kind} has no tool to fix pages. Read on with `--offset`")
     try:
-        parsed = _kordoc_parse(path, {})
+        parsed = _kordoc_parse(path, kind, {}, deadline)
     except kordoc.ParseFailure as failure:
         raise _failure_reason(failure) from failure
     return _Assembled(kind, None, "none", clean_markdown(parsed.markdown), {}, None, _kordoc_warnings(parsed.warnings), {})
@@ -530,18 +556,19 @@ def read(path: str, *, pages=None, no_tables: bool = False, ocr: bool = False, o
         raise UsageProblem("--ocr needs --pages (it takes 1-3 seconds per page)")
     if pages == "all" and kind not in ("pdf", "hwp", "hwpx", "pptx", "xlsx"):
         raise UsageProblem(f"--pages all needs a format with pages (pdf, hwp, hwpx, pptx, xlsx); {kind} has none. Read on with `--offset`")
+    deadline = time.monotonic() + toolbox.AUTOMATIC_SECONDS  # for any install this read needs, kordoc's and rhwp's together
     if kind == "pdf":
-        assembled = _read_pdf(path, pages, no_tables, ocr)
+        assembled = _read_pdf(path, pages, no_tables, ocr, deadline)
     elif kind in ("hwp", "hwpx"):
-        assembled = _read_hancom(path, kind, pages)
+        assembled = _read_hancom(path, kind, pages, deadline)
     elif kind == "docx":
-        assembled = _read_docx(path, pages)
+        assembled = _read_docx(path, pages, deadline)
     elif kind == "pptx":
-        assembled = _read_pptx(path, pages)
+        assembled = _read_pptx(path, pages, deadline)
     elif kind == "xlsx":
         assembled = _read_xlsx(path, pages, values_only)
     else:
-        assembled = _read_by_kordoc_only(path, kind, pages)
+        assembled = _read_by_kordoc_only(path, kind, pages, deadline)
     return _finish(path, assembled, offset, max_chars)
 
 

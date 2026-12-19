@@ -27,22 +27,34 @@ class Run:
 
 @pytest.fixture
 def home(tmp_path):
-    """An empty home without the skill's installed tools."""
     path = tmp_path / "빈홈"
     path.mkdir()
     return path
 
 
 @pytest.fixture
-def cli(home, tmp_path):
+def data(tmp_path):
+    """The skill's data folder for this test. It does not exist yet: no tool is installed."""
+    return tmp_path / "설치본"
+
+
+# Nothing a fast test starts may download: npm and urllib both take these and fail at once.
+NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")} | {"npm_config_fetch_retries": "0", "NO_PROXY": "", "no_proxy": ""}
+
+
+@pytest.fixture
+def isolated(home, data):
+    """The environment every process a test starts must get, so that no test reads or writes the real installed tools."""
+    return {**{k: v for k, v in os.environ.items() if k != "COLUMNS"}, **NO_NETWORK, "HOME": str(home), "ULTRA_READ_DATA_DIR": str(data)}
+
+
+@pytest.fixture
+def cli(isolated, tmp_path):
     """Call cli.py as a real subprocess. By default rhwp is not on PATH."""
 
     def run(*args, cwd=None, path_prefix=None, env=None, timeout=120, stdin=None):
-        environment = {k: v for k, v in os.environ.items() if k not in ("PATH", "HOME", "COLUMNS")}
         system_path = "/usr/bin:/bin"
-        environment["PATH"] = f"{path_prefix}:{system_path}" if path_prefix else system_path
-        environment["HOME"] = str(home)
-        environment.update(env or {})
+        environment = {**isolated, "PATH": f"{path_prefix}:{system_path}" if path_prefix else system_path, **(env or {})}
         completed = subprocess.run(
             [sys.executable, str(CLI), *map(str, args)],
             cwd=cwd or tmp_path,
@@ -145,6 +157,24 @@ if (mode === "hang") {
 } else {
   console.log(JSON.stringify({ ready: true, protocol: 2 }));
   const request = JSON.parse(lines[0]);
+  // The install check hands over a small PDF of its own and looks for the words in it.
+  const check = fs.existsSync(request.file) ? /\((.*)\) Tj/.exec(fs.readFileSync(request.file, "latin1")) : null;
+  if (check && check[1].includes("install check")) {
+    if (process.env.FAKE_KORDOC_CHECKS_LEFT) {
+      const left = Number(fs.readFileSync(process.env.FAKE_KORDOC_CHECKS_LEFT, "utf8"));
+      fs.writeFileSync(process.env.FAKE_KORDOC_CHECKS_LEFT, String(left - 1));
+      if (left <= 0) process.exit(7);
+    }
+    if (mode === "slow_check") require("child_process").execSync("sleep 5");
+    console.log(JSON.stringify({ id: request.id, result: { success: true, markdown: mode === "empty_check" ? "" : check[1], pages: [], warnings: [] } }));
+    process.exit(0);
+  }
+  if (mode === "crash_on_documents") process.exit(7);
+  if (process.env.FAKE_KORDOC_MISSING_ONCE && !fs.existsSync(process.env.FAKE_KORDOC_MISSING_ONCE)) {
+    fs.writeFileSync(process.env.FAKE_KORDOC_MISSING_ONCE, "");
+    console.log(JSON.stringify({ id: request.id, result: { success: false, code: "MISSING_DEPENDENCY", error: "part-x" } }));
+    process.exit(0);
+  }
   if (process.env.FAKE_KORDOC_LOG) fs.writeFileSync(process.env.FAKE_KORDOC_LOG, JSON.stringify({ request, cwd: process.cwd() }));
   console.log(JSON.stringify({ id: request.id, result: JSON.parse(process.env.FAKE_KORDOC_RESULT) }));
 }
@@ -160,12 +190,38 @@ def node_path():
 
 
 @pytest.fixture
-def fake_kordoc(home):
+def fake_kordoc(data):
     """Put a fake kordoc at the install location. The slow tests check the real contract."""
-    folder = home / ".cache/clerk/kordoc/node_modules/kordoc"
+    folder = data / "kordoc/node_modules/kordoc"
     (folder / "dist").mkdir(parents=True)
     (folder / "package.json").write_text(json.dumps({"version": "4.24.43"}), encoding="utf-8")
     (folder / "dist/cli.js").write_text(FAKE_KORDOC, encoding="utf-8")
+    return folder
+
+
+FAKE_NPM = """#!/bin/sh
+# Logs one line per run, the npm cache it was given, then lays out a working fake kordoc where --prefix says.
+prefix=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--prefix" ]; then prefix="$2"; fi
+  shift
+done
+echo "$npm_config_cache" >> "$FAKE_NPM_LOG"
+sleep "${FAKE_NPM_SECONDS:-0}"
+if [ -n "$FAKE_NPM_ERROR" ]; then echo "$FAKE_NPM_ERROR" >&2; exit 1; fi
+mkdir -p "$prefix/node_modules/kordoc/dist"
+printf '{"version": "4.24.43"}' > "$prefix/node_modules/kordoc/package.json"
+cp "$(dirname "$0")/cli.js" "$prefix/node_modules/kordoc/dist/cli.js"
+"""
+
+
+@pytest.fixture
+def fake_npm(tmp_path):
+    folder = tmp_path / "fake-npm"
+    folder.mkdir()
+    (folder / "npm").write_text(FAKE_NPM)
+    (folder / "npm").chmod(0o755)
+    (folder / "cli.js").write_text(FAKE_KORDOC, encoding="utf-8")
     return folder
 
 

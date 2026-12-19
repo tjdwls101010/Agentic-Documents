@@ -10,7 +10,7 @@ import time
 import warnings
 from pathlib import Path
 
-from . import extract, ooxml, pdf, rhwp
+from . import extract, ooxml, pdf, rhwp, toolbox
 from .extract import ToolUnavailable, Unreadable, UsageProblem
 
 __all__ = ["make_images", "ToolUnavailable", "Unreadable", "UsageProblem"]
@@ -23,7 +23,6 @@ _LONG_SIDE = 1568
 _RHWP_SCALE = 2.0
 _RHWP_SCALE_LIMIT = 8.0
 _KEPT_FORMATS = {"PNG": ".png", "JPEG": ".jpg", "GIF": ".gif", "WEBP": ".webp"}
-_DOCTOR_HINT = "Install it or check its state with `doctor --fix`"
 _BAD_NAME = re.compile(r'[/\\\x00-\x1f]')
 # Names of the images this skill makes. Even in the default folder only these are deleted.
 _OWN_PICTURE = re.compile(r"[0-9a-f]{12}_.+\.(?:png|jpg|gif|webp)")
@@ -168,10 +167,8 @@ def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) ->
     error_reason = extract.extract(path).error
     if error_reason:
         raise Unreadable(error_reason, f"cannot read: {error_reason}")
-    binary = rhwp.find()
-    if binary is None:
-        raise ToolUnavailable(f"page images need rhwp. {_DOCTOR_HINT}")
     try:
+        binary = rhwp.ensure(time.monotonic() + toolbox.AUTOMATIC_SECONDS)
         _check_pages(pages, rhwp.page_count(path, binary))
         folder = folder_of()
         images = []
@@ -185,8 +182,10 @@ def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) ->
                 _shape_rendered(raw, partial, crop)
             width, height = _size_of(target)
             images.append({"page": page, "path": str(target.resolve()), "width": width, "height": height, "source_name": None})
+    except rhwp.InstallError as error:
+        raise ToolUnavailable(f"page images need rhwp. {error}. {toolbox.way_out(busy=error.busy)} Without it, `text FILE` still gives the text, and so does `read FILE` without --pages, which uses kordoc.") from error
     except rhwp.ToolError as error:
-        raise ToolUnavailable(f"rhwp failed: {error}. {_DOCTOR_HINT}") from error
+        raise ToolUnavailable(f"rhwp failed on this file: {error}. `text FILE` still gives the text") from error
     except OSError as error:
         raise Unreadable("io", f"cannot write the image: {error}. Give a destination with `--out-dir`") from error
     return {"kind": kind, "source": "render", "page_basis": "estimated", "images": images, "skipped": []}
