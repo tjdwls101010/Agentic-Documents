@@ -157,6 +157,13 @@ if (mode === "hang") {
 } else {
   console.log(JSON.stringify({ ready: true, protocol: 2 }));
   const request = JSON.parse(lines[0]);
+  // The install check hands over a small PDF of its own and looks for the words in it.
+  const check = fs.existsSync(request.file) ? /\((.*)\) Tj/.exec(fs.readFileSync(request.file, "latin1")) : null;
+  if (check && check[1].includes("install check")) {
+    console.log(JSON.stringify({ id: request.id, result: { success: true, markdown: mode === "empty_check" ? "" : check[1], pages: [], warnings: [] } }));
+    process.exit(0);
+  }
+  if (mode === "crash_on_documents") process.exit(7);
   if (process.env.FAKE_KORDOC_LOG) fs.writeFileSync(process.env.FAKE_KORDOC_LOG, JSON.stringify({ request, cwd: process.cwd() }));
   console.log(JSON.stringify({ id: request.id, result: JSON.parse(process.env.FAKE_KORDOC_RESULT) }));
 }

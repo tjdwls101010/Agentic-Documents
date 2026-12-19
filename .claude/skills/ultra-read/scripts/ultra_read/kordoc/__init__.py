@@ -14,6 +14,7 @@ VERSION = "4.24.43"
 PROTOCOL = 2
 DEFAULT_TIMEOUT = 120.0
 _STATUS_TIMEOUT = 30
+_CHECK_TEXT = "ultra-read install check"
 _INSTALL_TIMEOUT = 900
 
 
@@ -41,26 +42,22 @@ def installed_root() -> Path:
     return toolbox.data_dir() / "kordoc"
 
 
-def _package() -> Path:
-    return installed_root() / "node_modules/kordoc"
+def _cli(root: Path) -> Path:
+    return root / "node_modules/kordoc/dist/cli.js"
 
 
-def _cli() -> Path:
-    return _package() / "dist/cli.js"
-
-
-def _installed_version() -> str | None:
+def _version_in(root: Path) -> str | None:
     try:
-        return json.loads((_package() / "package.json").read_text(encoding="utf-8")).get("version")
+        return json.loads((root / "node_modules/kordoc/package.json").read_text(encoding="utf-8")).get("version")
     except (OSError, ValueError, AttributeError):
         return None
 
 
-def _usable_node() -> str:
+def _usable_node(root: Path) -> str:
     node = shutil.which("node")
     if node is None:
         raise ToolError("node is not installed")
-    if _installed_version() != VERSION or not _cli().exists():
+    if _version_in(root) != VERSION or not _cli(root).exists():
         raise ToolError(f"kordoc {VERSION} is not installed")
     return node
 
@@ -89,12 +86,16 @@ def _communicate(arguments, *, input_text: str | None, timeout: float, cwd: str 
 
 
 def parse(path, options: dict, *, timeout: float = DEFAULT_TIMEOUT) -> Parsed:
-    node = _usable_node()
+    return _parse_with(installed_root(), path, options, timeout)
+
+
+def _parse_with(root: Path, path, options: dict, timeout: float) -> Parsed:
+    node = _usable_node(root)
     request = json.dumps({"id": 1, "cmd": "parse", "file": os.path.abspath(path), "options": options}, ensure_ascii=False)
     # Use an empty temporary folder as the working folder so kordoc's by-products do not land in the user's folder.
     with tempfile.TemporaryDirectory(prefix="ultra-read-kordoc-") as folder:
         try:
-            completed = _communicate([node, str(_cli()), "parse-worker", "--protocol", str(PROTOCOL)], input_text=request + '\n{"cmd":"quit"}\n', timeout=timeout, cwd=folder)
+            completed = _communicate([node, str(_cli(root)), "parse-worker", "--protocol", str(PROTOCOL)], input_text=request + '\n{"cmd":"quit"}\n', timeout=timeout, cwd=folder)
         except OSError as error:
             raise ToolError(str(error)) from error
     lines = completed.stdout.splitlines()
@@ -118,24 +119,58 @@ def parse(path, options: dict, *, timeout: float = DEFAULT_TIMEOUT) -> Parsed:
 def node_status() -> dict:
     node = shutil.which("node")
     if node is None:
-        return {"path": None, "version": None, "ok": False}
+        return {"path": None, "version": None, "ok": False, "problem": "node is not installed"}
     try:
         version = _communicate([node, "--version"], input_text=None, timeout=_STATUS_TIMEOUT).stdout.strip()
-    except (OSError, ToolError):
-        return {"path": node, "version": None, "ok": False}
-    return {"path": node, "version": version.lstrip("v") or None, "ok": bool(version)}
+    except (OSError, ToolError) as error:
+        return {"path": node, "version": None, "ok": False, "problem": str(error)}
+    return {"path": node, "version": version.lstrip("v") or None, "ok": bool(version), "problem": None if version else "node gave no version"}
+
+
+def _check_pdf() -> bytes:
+    """A one-line PDF, built here so that the check depends on no file that could go missing too."""
+    drawing = f"BT /F1 12 Tf 10 50 Td ({_CHECK_TEXT}) Tj ET".encode()
+    bodies = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+        b"<</Length %d>>stream\n%s\nendstream" % (len(drawing), drawing),
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
+    content, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(bodies, 1):
+        offsets.append(len(content))
+        content += b"%d 0 obj%s\nendobj\n" % (number, body)
+    table = b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    return content + b"xref\n0 6\n0000000000 65535 f \n%strailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % (table, len(content))
+
+
+def _problem_in(root: Path, timeout: float = _STATUS_TIMEOUT) -> str | None:
+    """Say why the install at root cannot be used, or None. It reads a real PDF: a missing pdfjs-dist still lets the worker start and answer ready."""
+    with tempfile.TemporaryDirectory(prefix="ultra-read-check-") as folder:
+        sample = Path(folder) / "check.pdf"
+        sample.write_bytes(_check_pdf())
+        try:
+            parsed = _parse_with(root, sample, {"ocr": False, "images": False}, timeout)
+        except ToolError as error:
+            return str(error)
+        except ParseFailure as failure:
+            return f"kordoc could not read the check PDF ({failure.code}): {failure.message}"
+    return None if _CHECK_TEXT in parsed.markdown else "kordoc read the check PDF without its text"
 
 
 def status() -> dict:
-    version = _installed_version()
-    return {"path": str(_cli()) if _cli().exists() else None, "version": version, "ok": version == VERSION and _cli().exists()}
+    root = installed_root()
+    problem = _problem_in(root)
+    return {"path": str(_cli(root)) if _cli(root).exists() else None, "version": _version_in(root), "ok": problem is None, "problem": problem}
 
 
 def ocr_status() -> dict:
     """Check only the OCR model state. kordoc downloads the models the first time `--ocr` is used."""
     try:
-        node = _usable_node()
-        completed = _communicate([node, str(_cli()), "check-ocr-models", "--status-only"], input_text=None, timeout=_STATUS_TIMEOUT)
+        root = installed_root()
+        node = _usable_node(root)
+        completed = _communicate([node, str(_cli(root)), "check-ocr-models", "--status-only"], input_text=None, timeout=_STATUS_TIMEOUT)
         return {"ready": bool(json.loads(completed.stdout).get("allReady"))}
     except (ToolError, OSError, ValueError, AttributeError):
         return {"ready": None}

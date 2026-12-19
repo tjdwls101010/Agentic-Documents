@@ -238,7 +238,8 @@ Where they are needed: rhwp 0.8.7 for hwp and hwpx pages, page reads and page im
 Install locations, all under data_dir (data/ in the skill's folder): rhwp at bin/rhwp (hash-checked, about 27MB), kordoc at kordoc/ (npm, about 461MB). Anything there is safe to delete; --fix downloads it again. rhwp is looked for at its install location, then on PATH; kordoc only at its install location. Other versions are not used.
 OCR models are not installed here. kordoc downloads them the first time `read --ocr` is used.
 
-Output (one JSON document): {"data_dir", "rhwp": {"path", "version", "ok"}, "node": {...}, "kordoc": {...}, "ocr_models": {"ready"}, "fixed": [what this run installed]}
+Output (one JSON document): {"data_dir", "rhwp": {"path", "version", "ok", "problem"}, "node": {...}, "kordoc": {...}, "ocr_models": {"ready"}, "fixed": [what this run installed]}
+ok for kordoc means it has just read a small PDF, not only that its files are there; for rhwp, that the pinned version answers. problem says why ok is false and is null otherwise.
 
 Exit codes:
 0: success (also 0 when tools are missing, unless --fix; ok reports it).

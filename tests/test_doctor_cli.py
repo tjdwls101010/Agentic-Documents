@@ -1,5 +1,4 @@
 """doctor's contract. State branches are checked with fake install locations; test_real_tools.py checks a real install."""
-import json
 import os
 import stat
 import sys
@@ -7,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import CLI
+from tests.conftest import CLI, FAKE_KORDOC
 
 
 def test_empty_environment_reports_everything_missing(cli):
@@ -23,6 +22,25 @@ def test_found_tools_report_path_and_version(cli, fake_rhwp, node_path, fake_kor
     assert data["rhwp"]["ok"] is True and data["rhwp"]["version"] == "0.8.7" and data["rhwp"]["path"].endswith("rhwp")
     assert data["node"]["ok"] is True and data["node"]["version"]
     assert data["kordoc"]["ok"] is True and data["kordoc"]["version"] == "4.24.43"
+
+
+def test_a_working_tool_has_no_problem_and_a_missing_one_says_what(cli, fake_rhwp, node_path, fake_kordoc):
+    working = cli("doctor", path_prefix=f"{node_path}:{fake_rhwp}").json
+    assert [working[tool]["problem"] for tool in ("rhwp", "node", "kordoc")] == [None, None, None]
+    missing = cli("doctor").json
+    assert "not installed" in missing["node"]["problem"] and "not installed" in missing["rhwp"]["problem"] and missing["kordoc"]["problem"]
+
+
+def test_a_half_broken_kordoc_is_not_ok(cli, node_path, fake_kordoc):
+    # The right version in package.json and a cli.js that does nothing: doctor once called this ok while every read failed.
+    (fake_kordoc / "dist/cli.js").write_text("")
+    report = cli("doctor", path_prefix=node_path).json["kordoc"]
+    assert report["ok"] is False and report["version"] == "4.24.43" and report["problem"]
+
+
+def test_a_kordoc_that_answers_without_the_text_is_not_ok(cli, node_path, fake_kordoc):
+    report = cli("doctor", path_prefix=node_path, env={"FAKE_KORDOC_MODE": "empty_check"}).json["kordoc"]
+    assert report["ok"] is False and report["problem"]
 
 
 def test_other_rhwp_version_is_reported_as_not_ok(cli, fake_rhwp):
@@ -65,7 +83,7 @@ done
 printf '%s' "$npm_config_cache" > "$FAKE_NPM_LOG"
 mkdir -p "$prefix/node_modules/kordoc/dist"
 printf '{"version": "4.24.43"}' > "$prefix/node_modules/kordoc/package.json"
-printf '' > "$prefix/node_modules/kordoc/dist/cli.js"
+cp "$(dirname "$0")/cli.js" "$prefix/node_modules/kordoc/dist/cli.js"
 """
 
 
@@ -75,6 +93,7 @@ def fake_npm(tmp_path):
     folder.mkdir()
     (folder / "npm").write_text(FAKE_NPM)
     (folder / "npm").chmod(0o755)
+    (folder / "cli.js").write_text(FAKE_KORDOC, encoding="utf-8")
     return folder
 
 

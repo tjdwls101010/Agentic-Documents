@@ -164,9 +164,9 @@ def status() -> dict:
             continue
         version = _version_of(candidate)
         if version == VERSION:
-            return {"path": candidate, "version": version, "ok": True}
-        seen = seen or {"path": candidate, "version": version, "ok": False}
-    return seen or {"path": None, "version": None, "ok": False}
+            return {"path": candidate, "version": version, "ok": True, "problem": None}
+        seen = seen or {"path": candidate, "version": version, "ok": False, "problem": f"this is version {version}; rhwp {VERSION} is needed"}
+    return seen or {"path": None, "version": None, "ok": False, "problem": f"rhwp {VERSION} is not installed"}
 
 
 def install() -> None:
