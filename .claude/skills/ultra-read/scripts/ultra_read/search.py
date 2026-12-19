@@ -15,6 +15,8 @@ FOLDER_LIMIT = 20
 _PAGE_TIMEOUT_MARGIN = 5.0
 _SPACES = re.compile(r"\s+")
 _DOCTOR_NOTE = "pages could not be fixed for some hwp or hwpx files (pages is null). Install rhwp or check its state with `doctor --fix`"
+_NOTHING_IN_SCOPE = "no target file was in scope, so 0 hits says nothing about the words. Hidden files and folders inside a PATH are skipped; give one as a PATH to search it"
+_ARGUMENT_ORDER = "search takes one QUERY first, then PATHs. Quote a phrase; use --and for words that must all appear, or --regex 'a|b' for any of them"
 
 
 class UsageError(Exception):
@@ -273,7 +275,10 @@ def _by_folder(documents: list) -> dict:
 
 
 def _scan_all(paths, globs, query: Query):
-    discovery = scan.discover(paths, globs)
+    try:
+        discovery = scan.discover(paths, globs)
+    except scan.MissingPath as error:
+        raise UsageError(f"no such path: {error}. {_ARGUMENT_ORDER}") from error
     coverage = scan.Coverage()
     coverage.add_discovery(discovery)
     found_by_path = {}
@@ -306,7 +311,7 @@ def run(paths, globs, query: Query, *, limit: int | None = None, offset: int = 0
     started = time.monotonic()
     discovery, coverage, found_by_path = _scan_all(paths, globs, query)
     documents = _build_documents(discovery.targets, found_by_path, query)
-    notes = []
+    notes = [] if discovery.targets else [_NOTHING_IN_SCOPE]
     if output == "documents":
         window = documents[offset : offset + (limit or 20)]
         picked = _fit(window, max_chars)
