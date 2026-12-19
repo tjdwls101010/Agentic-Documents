@@ -1,5 +1,5 @@
 ---
-name: clerk
+name: ultra-read
 description: >-
   Use for local HWP, HWPX, PDF, DOCX, PPTX and XLSX files and the folders holding them.
   Find words, figures or cases in them, check whether something is there, and read or summarize them with page or sheet references where the format has them;
@@ -7,10 +7,10 @@ description: >-
   Use it even when the user names only a folder or a document, if the targets are in these formats.
   Typical requests include hwp, hwpx, 한글 파일, pdf, 워드, docx, 파워포인트, pptx, 엑셀, xlsx, 문서 읽어줘, 요약해줘, 폴더에서 찾아줘, 자료에 있는지 확인, read this document, search these files.
   Not for web pages or files at a URL, plain text such as md, csv, html or code, or writing, editing and converting documents.
-allowed-tools: Bash(uv run "${CLAUDE_SKILL_DIR}/scripts/cli.py" *), Read(./.clerk/**)
+allowed-tools: Bash(uv run "${CLAUDE_SKILL_DIR}/scripts/cli.py" *), Read(./.ultra-read/**)
 ---
 
-# clerk
+# ultra-read
 
 Finds and reads hwp, hwpx, pdf, docx, pptx and xlsx with the same commands, and searches a folder of mixed formats in one call. The built-in tools fail on these files without saying so: `rg` and Grep see the raw bytes, not the documents' text, so their 0 hits are no evidence the words are absent. Read cannot open hwp or Office files; it opens a PDF only when poppler is installed, needs a `pages` range past 10 pages, and reads at most 20 pages per call.
 

@@ -1,4 +1,4 @@
-"""image: make page images and embedded images as PNG. Manages `.clerk`."""
+"""image: make page images and embedded images as PNG. Manages `.ultra-read`."""
 import contextlib
 import hashlib
 import io
@@ -33,11 +33,11 @@ _NAME_TRIES = 20
 
 
 def _prepare_default_folder() -> Path:
-    base = Path.cwd() / ".clerk"
+    base = Path.cwd() / ".ultra-read"
     folder = base / "pages"
     if base.is_symlink() or folder.is_symlink():
         # Following the link would write outside the working folder and delete files there.
-        raise Unreadable("io", ".clerk in the working folder is a symlink, so nothing is written there. Give a destination with `--out-dir`")
+        raise Unreadable("io", ".ultra-read in the working folder is a symlink, so nothing is written there. Give a destination with `--out-dir`")
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as error:
@@ -179,7 +179,7 @@ def _render_hancom(path: str, kind: str, pages, folder_of, prefix: str, crop) ->
             scale = _RHWP_SCALE
             if crop:
                 scale = min(_RHWP_SCALE_LIMIT, _RHWP_SCALE / max(crop[2] - crop[0], crop[3] - crop[1]))
-            with tempfile.TemporaryDirectory(prefix="clerk-page-") as folder_raw, _new_file(folder, lambda: _page_name(prefix, page, crop)) as (target, partial):
+            with tempfile.TemporaryDirectory(prefix="ultra-read-page-") as folder_raw, _new_file(folder, lambda: _page_name(prefix, page, crop)) as (target, partial):
                 raw = os.path.join(folder_raw, "raw.png")
                 rhwp.render_page(path, binary, page, raw, scale)
                 _shape_rendered(raw, partial, crop)

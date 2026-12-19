@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from clerk import extract
+from ultra_read import extract
 from tests import builders as b
 
 FIXTURES = Path(__file__).parent / "fixtures"
