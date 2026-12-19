@@ -71,7 +71,9 @@ def cli(isolated, tmp_path):
     return run
 
 
-FAKE_RHWP = """#!{python}
+# The kernel splits a shebang at spaces, so a checkout under a folder such as "Ultra Read" cannot name its Python there. sh runs line 2, which Python reads as a string.
+FAKE_RHWP = """#!/bin/sh
+''''exec "{python}" "$0" "$@" # '''
 import json, os, sys, time
 args = sys.argv[1:]
 mode = os.environ.get("FAKE_RHWP_MODE", "ok")
