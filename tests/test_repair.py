@@ -133,6 +133,23 @@ def test_ctrl_c_stops_npm_too(isolated, data, tmp_path, tools, env, npm_runs):
     assert leftovers(data) == []
 
 
+def test_an_interrupt_after_the_child_ended_stays_an_interrupt(isolated, monkeypatch, node_path, fake_kordoc, tmp_path):
+    from ultra_read import kordoc
+
+    for key, value in {**isolated, "PATH": f"{node_path}:/usr/bin:/bin"}.items():
+        monkeypatch.setenv(key, value)
+    real = subprocess.Popen.communicate
+
+    def interrupted(process, *args, **kwargs):
+        monkeypatch.setattr(subprocess.Popen, "communicate", real)
+        real(process, *args, **kwargs)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        kordoc.parse(str(pdf(tmp_path / "a.pdf", "a " + LONG)), {})
+
+
 def test_nothing_starts_once_the_time_is_up(isolated, data, monkeypatch, capfd, tools, env, npm_runs):
     from ultra_read import kordoc, rhwp
 
@@ -213,6 +230,7 @@ def test_rhwp_that_cannot_be_downloaded_is_exit_4(cli, tmp_path, command):
 def test_a_whole_hwp_read_goes_on_when_rhwp_cannot_be_installed(cli, tmp_path, node_path, env, fake_kordoc):
     result = cli("read", hwpx(tmp_path / "a.hwpx", "본문 " + LONG), path_prefix=node_path, env=env)
     assert result.code == 0 and "page_count_unavailable" in result.out
+    assert "counting its pages fails in every session" in result.out and "this fails" not in result.out  # the read itself worked
 
 
 def test_search_and_text_install_nothing(cli, data, tmp_path, tools, env, npm_runs):

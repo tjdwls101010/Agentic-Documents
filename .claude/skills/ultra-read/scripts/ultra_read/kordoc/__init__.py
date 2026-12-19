@@ -1,4 +1,5 @@
 """Call the kordoc worker. Its CLI cannot turn OCR off, so `parse-worker --protocol 2` is used."""
+import contextlib
 import json
 import os
 import re
@@ -106,7 +107,8 @@ def _communicate(arguments, *, input_text: str | None, timeout: float, cwd: str 
         process.communicate()
         raise ToolError(f"kordoc did not finish within {timeout:g} seconds", "timeout") from error
     except BaseException:  # Ctrl-C: the child has a session of its own, so it would go on writing into a folder this process is about to remove
-        os.killpg(process.pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError):  # it may just have ended
+            os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
         raise
     return subprocess.CompletedProcess(arguments, process.returncode, stdout, stderr)
@@ -143,7 +145,8 @@ def _parse_with(root: Path, path, options: dict, timeout: float) -> Parsed:
                 raise ToolError(f"kordoc is missing a part it needs: {message}", "missing_part")
             raise ParseFailure(result.get("code"), message)
         pages = [(int(page["pageNumber"]), _text(page.get("markdown"))) for page in result.get("pages") or []]
-        return Parsed(_text(result.get("markdown")), pages, result.get("pageCount"), list(result.get("warnings") or []))
+        warnings = [dict(item) for item in result.get("warnings") or []]
+        return Parsed(_text(result.get("markdown")), pages, result.get("pageCount"), warnings)
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ToolError(f"kordoc's answer has another shape: {error!r}", "bad_answer") from error
 

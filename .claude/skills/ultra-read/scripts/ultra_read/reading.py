@@ -269,7 +269,7 @@ def _tool_unavailable(error: kordoc.ToolError, kind: str) -> ToolUnavailable:
     """Tell a tool that is missing for every session from a failure on this one file, where a repair would change nothing."""
     ways = _WITHOUT_KORDOC.get(kind, _NOTHING_ELSE_READS_IT)
     if error.reason == "no_node":
-        return ToolUnavailable(f"{error}, and kordoc, which reads this format, needs it. Install Node.js, which brings npm. {toolbox.LASTS} {ways}")
+        return ToolUnavailable(f"{error}, and kordoc, which reads this format, needs it. Install Node.js, which brings npm. {toolbox.lasts()} {ways}")
     if error.reason in ("install_failed", "not_installed", "busy"):
         return ToolUnavailable(f"{error}. {toolbox.way_out(busy=error.reason == 'busy')} {ways}")
     if error.reason == "missing_part":
@@ -428,7 +428,7 @@ def _read_hancom(path: str, kind: str, pages, deadline: float) -> _Assembled:
     try:
         found = rhwp.markdown_pages(path, rhwp.ensure(deadline))
     except rhwp.ToolError as error:
-        fix = f". {toolbox.way_out(busy=error.busy)}" if isinstance(error, rhwp.InstallError) else ""
+        fix = f". {toolbox.way_out(busy=error.busy, what='counting its pages')}" if isinstance(error, rhwp.InstallError) else ""
         warnings.append(_warning("page_count_unavailable", [], f"the page count and pages with images are unknown: {error}{fix}"))
         return _Assembled(kind, None, "none", text, {}, None, warnings, {})
     warnings += _page_count_warning(path, found.page_count)
