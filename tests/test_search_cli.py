@@ -775,3 +775,34 @@ def test_files_output_counts_separators_against_max_chars(cli, tmp_path):
     capped = cli("search", "찾는말", tmp_path, "--output", "files", "--max-chars", str(budget)).json
     assert len(json.dumps(capped["files"], ensure_ascii=False)) <= budget or len(capped["files"]) == 1
     assert capped["summary"]["next_offset"] == 1
+
+
+# ---------- results that would be misread ----------
+@pytest.mark.parametrize("output", ["documents", "files", "count"])
+def test_no_file_in_scope_says_so(cli, tmp_path, output):
+    # The only document sits in a hidden folder: 0 hits, an empty coverage and nothing else to show that nothing was opened.
+    hwpx(tmp_path / "자료/.보관/a.hwpx", "찾는말 " + LONG)
+    (tmp_path / "자료/memo.txt").write_text("찾는말")
+    data = cli("search", "찾는말", tmp_path / "자료", "--output", output).json
+    assert data["summary"]["files_scanned"] == 0
+    assert any("0 hits says nothing" in note and "Hidden" in note for note in data["summary"]["notes"])
+    direct = cli("search", "찾는말", tmp_path / "자료/.보관", "--output", output).json
+    assert direct["summary"]["documents_hit"] == 1 and not any("0 hits" in note for note in direct["summary"]["notes"])
+
+
+def test_zero_hits_in_files_that_were_opened_carry_no_such_note(cli, tmp_path):
+    hwpx(tmp_path / "a.hwpx", "다른 글 " + LONG)
+    assert cli("search", "찾는말", tmp_path).json["summary"]["notes"] == []
+
+
+@pytest.mark.parametrize("extra", [[], ["--coverage-only"], ["--output", "count"]])
+def test_words_given_after_the_path_are_told_the_order(cli, tmp_path, extra):
+    hwpx(tmp_path / "a.hwpx", "하나 " + LONG)
+    result = cli("search", tmp_path, "하나", "둘", *extra)
+    assert result.code == 2 and "no such path: 하나" in result.err
+    assert "QUERY first" in result.err and "--and" in result.err and "--regex 'a|b'" in result.err
+
+
+def test_text_has_no_query_to_be_told_about(cli, tmp_path):
+    result = cli("text", tmp_path / "없음")
+    assert result.code == 2 and "no such path" in result.err and "QUERY" not in result.err
